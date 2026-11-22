@@ -30,8 +30,21 @@ pub struct ChunkVersion {
     /// run of related edits can be found together later. Set from the
     /// `updateTag` field on chunk create/update.
     pub update_tag: Option<String>,
+    /// Agent that performed the write which produced this snapshot (the
+    /// `X-Fubbik-Agent` header), like `update_tag`. `None` for human/UI writes.
+    pub agent_label: Option<String>,
+    /// Coordination run that performed that write (`X-Fubbik-Run`).
+    pub agent_run_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: UtcTimestamp,
+}
+
+/// Who performed a chunk write, from the `X-Fubbik-Agent` / `X-Fubbik-Run`
+/// request headers. Empty for writes made through the web UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attribution {
+    pub agent_label: Option<String>,
+    pub agent_run_id: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -40,6 +53,8 @@ pub struct TaggedChunkVersion {
     pub chunk_id: String,
     pub version: i32,
     pub update_tag: Option<String>,
+    pub agent_label: Option<String>,
+    pub agent_run_id: Option<String>,
     pub title: String,
     pub content: String,
     pub chunk_type: String,
@@ -102,29 +117,53 @@ pub async fn snapshot_in(
     current: &Chunk,
     update_tag: Option<&str>,
 ) -> AppResult<()> {
+    snapshot_attributed_in(connection, current, update_tag, &Attribution::default()).await
+}
+
+/// [`snapshot_in`] that also records which agent made the edit.
+pub async fn snapshot_attributed_in(
+    connection: &mut PgConnection,
+    current: &Chunk,
+    update_tag: Option<&str>,
+    attribution: &Attribution,
+) -> AppResult<()> {
     let id = crate::new_id();
-    sqlx::query!(
+    sqlx::query(
         r#"INSERT INTO chunk_version
              (id, chunk_id, version, title, content, type, tags,
               rationale, alternatives, consequences, scope, update_tag,
-              created_at)
+              agent_label, agent_run_id, created_at)
            SELECT $1, $2, COALESCE(MAX(v.version), 0) + 1, $3, $4, $5,
-                  '[]'::jsonb, $6, $7, $8, $9, $10, now()
+                  '[]'::jsonb, $6, $7, $8, $9, $10, $11, $12, now()
            FROM chunk_version v WHERE v.chunk_id = $2"#,
-        id,
-        current.id,
-        current.title,
-        current.content,
-        current.chunk_type,
-        current.rationale,
-        current.alternatives.as_ref().map(|a| Json(&a.0)) as _,
-        current.consequences,
-        Some(Json(&current.scope.0)) as _,
-        update_tag
     )
+    .bind(id)
+    .bind(&current.id)
+    .bind(&current.title)
+    .bind(&current.content)
+    .bind(&current.chunk_type)
+    .bind(&current.rationale)
+    .bind(current.alternatives.as_ref().map(|a| Json(&a.0)))
+    .bind(&current.consequences)
+    .bind(Some(Json(&current.scope.0)))
+    .bind(update_tag)
+    .bind(&attribution.agent_label)
+    .bind(&attribution.agent_run_id)
     .execute(&mut *connection)
     .await?;
     Ok(())
+}
+
+/// The chunk's current version number: one past its newest history
+/// snapshot (snapshots hold superseded states), so a never-edited chunk is
+/// version 1. Callers that compare it should hold the chunk row lock.
+pub async fn current_version(connection: &mut PgConnection, chunk_id: &str) -> AppResult<i32> {
+    let max: Option<i32> =
+        sqlx::query_scalar("SELECT MAX(version) FROM chunk_version WHERE chunk_id = $1")
+            .bind(chunk_id)
+            .fetch_one(&mut *connection)
+            .await?;
+    Ok(max.unwrap_or(0) + 1)
 }
 
 /// Records a newly created chunk under an update tag. Version zero is a
@@ -134,14 +173,33 @@ pub async fn create_marker_in(
     chunk_id: &str,
     update_tag: &str,
 ) -> AppResult<()> {
-    sqlx::query!(
-        r#"INSERT INTO chunk_version
-             (id, chunk_id, version, title, content, type, tags, update_tag)
-           VALUES ($1, $2, 0, '', '', '', '[]'::jsonb, $3)"#,
-        crate::new_id(),
+    create_marker_attributed_in(
+        connection,
         chunk_id,
-        update_tag
+        Some(update_tag),
+        &Attribution::default(),
     )
+    .await
+}
+
+/// [`create_marker_in`] that also records which agent created the chunk.
+pub async fn create_marker_attributed_in(
+    connection: &mut PgConnection,
+    chunk_id: &str,
+    update_tag: Option<&str>,
+    attribution: &Attribution,
+) -> AppResult<()> {
+    sqlx::query(
+        r#"INSERT INTO chunk_version
+             (id, chunk_id, version, title, content, type, tags, update_tag,
+              agent_label, agent_run_id)
+           VALUES ($1, $2, 0, '', '', '', '[]'::jsonb, $3, $4, $5)"#,
+    )
+    .bind(crate::new_id())
+    .bind(chunk_id)
+    .bind(update_tag)
+    .bind(&attribution.agent_label)
+    .bind(&attribution.agent_run_id)
     .execute(&mut *connection)
     .await?;
     Ok(())
@@ -156,22 +214,20 @@ pub async fn list_for_chunk(
     chunk_id: &str,
     user_id: &str,
 ) -> AppResult<Vec<ChunkVersion>> {
-    let rows = sqlx::query_as!(
-        ChunkVersion,
+    let rows = sqlx::query_as::<_, ChunkVersion>(
         r#"SELECT id, chunk_id, version, title, content, type AS chunk_type,
-                  rationale,
-                  alternatives AS "alternatives: Json<Vec<String>>",
-                  consequences,
-                  scope AS "scope: Json<serde_json::Value>",
-                  update_tag,
-                  created_at AS "created_at: UtcTimestamp"
+                  rationale, alternatives, consequences, scope,
+                  update_tag, agent_label, agent_run_id, created_at
            FROM chunk_version
            WHERE chunk_id = $1
              AND EXISTS (SELECT 1 FROM chunk c WHERE c.id = $1 AND c.user_id = $2)
+             -- Hide attribution-only creation markers (version 0, blank, no
+             -- update tag); tagged markers have always been listed.
+             AND NOT (version = 0 AND update_tag IS NULL AND title = '' AND content = '')
            ORDER BY version DESC"#,
-        chunk_id,
-        user_id
     )
+    .bind(chunk_id)
+    .bind(user_id)
     .fetch_all(pool)
     .await?;
     Ok(rows)
@@ -182,9 +238,11 @@ pub async fn list_by_update_tag(
     user_id: &str,
     tag: &str,
     space_id: Option<&str>,
+    agent: Option<&str>,
 ) -> AppResult<Vec<TaggedChunkVersion>> {
     Ok(sqlx::query_as::<_, TaggedChunkVersion>(
         r#"SELECT v.id AS version_id, v.chunk_id, v.version, v.update_tag,
+                  v.agent_label, v.agent_run_id,
                   v.title, v.content, v.type AS chunk_type, v.rationale,
                   v.alternatives, v.consequences, v.scope, v.created_at,
                   c.title AS chunk_title, c.content AS chunk_content,
@@ -197,11 +255,13 @@ pub async fn list_by_update_tag(
              AND ($3::text IS NULL OR EXISTS (
                  SELECT 1 FROM chunk_space cs
                  WHERE cs.chunk_id = v.chunk_id AND cs.space_id = $3))
+             AND ($4::text IS NULL OR v.agent_label = $4)
            ORDER BY v.created_at DESC"#,
     )
     .bind(tag)
     .bind(user_id)
     .bind(space_id)
+    .bind(agent)
     .fetch_all(pool)
     .await?)
 }

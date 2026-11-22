@@ -1,5 +1,6 @@
 use fubbik_core::error::{AppError, AppResult};
 use fubbik_db::repo::chunk::{self, Chunk, ChunkPatch, ListParams, NewChunk};
+use fubbik_db::repo::chunk_version::Attribution;
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashSet;
 
@@ -13,9 +14,11 @@ pub async fn list_updates_by_tag(
     user_id: &str,
     tag: &str,
     space_id: Option<&str>,
+    agent: Option<&str>,
 ) -> AppResult<Vec<TaggedUpdate>> {
     let versions =
-        fubbik_db::repo::chunk_version::list_by_update_tag(pool, user_id, tag, space_id).await?;
+        fubbik_db::repo::chunk_version::list_by_update_tag(pool, user_id, tag, space_id, agent)
+            .await?;
     Ok(versions
         .into_iter()
         .map(|version| {
@@ -45,6 +48,8 @@ pub async fn list_updates_by_tag(
                 chunk_id: version.chunk_id,
                 chunk_title: version.chunk_title.clone(),
                 update_tag: version.update_tag,
+                agent_label: version.agent_label,
+                agent_run_id: version.agent_run_id,
                 version: version.version,
                 created_at: version.created_at,
                 before,
@@ -268,7 +273,12 @@ fn check_tags_and_spaces(tags: Option<&[String]>, space_ids: Option<&[String]>) 
     Ok(())
 }
 
-pub async fn create(pool: &PgPool, user_id: &str, body: CreateChunkBody) -> AppResult<Chunk> {
+pub async fn create(
+    pool: &PgPool,
+    user_id: &str,
+    body: CreateChunkBody,
+    attribution: &Attribution,
+) -> AppResult<Chunk> {
     let title = body.title.trim();
     if title.is_empty() {
         return Err(AppError::Validation("title is required".into()));
@@ -356,11 +366,19 @@ pub async fn create(pool: &PgPool, user_id: &str, body: CreateChunkBody) -> AppR
 
     apply_tags_and_spaces(&mut tx, user_id, &created.id, body.tags, body.space_ids).await?;
 
-    if let Some(tag) = body.update_tag.as_deref() {
-        // Node records the create under version 0 with empty title/content
-        // (`chunk-mutations.ts:120-131`) so the updates endpoint can
-        // distinguish creation from subsequent edits.
-        fubbik_db::repo::chunk_version::create_marker_in(&mut tx, &created.id, tag).await?;
+    // Node records the create under version 0 with empty title/content
+    // (`chunk-mutations.ts:120-131`) so the updates endpoint can
+    // distinguish creation from subsequent edits. An agent-attributed
+    // create gets the marker too (with a NULL tag), so history shows who
+    // created the chunk.
+    if body.update_tag.is_some() || *attribution != Attribution::default() {
+        fubbik_db::repo::chunk_version::create_marker_attributed_in(
+            &mut tx,
+            &created.id,
+            body.update_tag.as_deref(),
+            attribution,
+        )
+        .await?;
     }
 
     tx.commit().await?;
@@ -417,6 +435,7 @@ pub async fn update(
     user_id: &str,
     id: &str,
     body: UpdateChunkBody,
+    attribution: &Attribution,
 ) -> AppResult<Chunk> {
     // Mirrors `create`'s title validation (trim, reject blank, cap at 200
     // chars) so a PATCH cannot put a chunk in a state POST would refuse to
@@ -494,8 +513,24 @@ pub async fn update(
     let current = chunk::find_by_id_in(&mut tx, user_id, id)
         .await?
         .ok_or_else(|| AppError::NotFound("chunk".into()))?;
-    fubbik_db::repo::chunk_version::snapshot_in(&mut tx, &current, body.update_tag.as_deref())
-        .await?;
+    // Optimistic concurrency: the row lock is held, so the version cannot
+    // move between this check and the write. Checked before the snapshot so
+    // a rejected edit leaves no history behind.
+    if let Some(expected) = body.expected_version {
+        let actual = fubbik_db::repo::chunk_version::current_version(&mut tx, id).await?;
+        if actual != expected {
+            return Err(AppError::Conflict(format!(
+                "chunk was modified since you read it (expectedVersion {expected}, currentVersion {actual}); re-read the chunk and merge your change"
+            )));
+        }
+    }
+    fubbik_db::repo::chunk_version::snapshot_attributed_in(
+        &mut tx,
+        &current,
+        body.update_tag.as_deref(),
+        attribution,
+    )
+    .await?;
 
     // Node stamps the reviewer whenever `reviewStatus` is present, even if
     // the value is unchanged (`chunk-mutations.ts:175-178`) — the stamp
@@ -541,6 +576,163 @@ pub async fn update(
 
     tx.commit().await?;
     Ok(updated)
+}
+
+/// A PATCH that was written to a branch overlay instead of the base chunk.
+pub struct OverlayWrite {
+    /// The base chunk with the overlay's accumulated delta applied.
+    pub chunk: serde_json::Value,
+    pub feature: fubbik_db::repo::feature::Feature,
+}
+
+/// The overlay-able fields of `UpdateChunkBody` map 1:1 onto the allowed
+/// delta fields; anything else cannot live in a sparse delta.
+fn overlay_unsupported_fields(body: &UpdateChunkBody) -> Vec<&'static str> {
+    let mut bad = Vec::new();
+    if body.tags.is_some() {
+        bad.push("tags");
+    }
+    if body.space_ids.is_some() {
+        bad.push("spaceIds");
+    }
+    if body.aliases.is_some() {
+        bad.push("aliases");
+    }
+    if body.not_about.is_some() {
+        bad.push("notAbout");
+    }
+    if body.scope.is_some() {
+        bad.push("scope");
+    }
+    if body.origin.is_some() {
+        bad.push("origin");
+    }
+    if body.review_status.is_some() {
+        bad.push("reviewStatus");
+    }
+    if body.is_entry_point.is_some() {
+        bad.push("isEntryPoint");
+    }
+    bad
+}
+
+/// Branch-scoped PATCH: when the request's branch is bound to an open
+/// feature (overlay) in a space the chunk belongs to, the edit is merged into
+/// that feature's `chunk_feature_delta` and the base chunk is left alone (no
+/// version snapshot, no re-enrichment). `Ok(None)` means no overlay applies
+/// and the caller should do a normal base write.
+///
+/// `expectedVersion` is checked against the *branch version*: the base chunk's
+/// current version plus the overlay delta's own write counter (0 while the
+/// overlay has no delta for the chunk). `GET /api/chunks/{id}` on the branch
+/// reports the same number, so it moves on base edits and on overlay writes.
+/// Agent attribution is not stored (the delta has no column for it).
+pub async fn update_on_branch(
+    pool: &PgPool,
+    user_id: &str,
+    id: &str,
+    branch: &str,
+    body: &UpdateChunkBody,
+) -> AppResult<Option<OverlayWrite>> {
+    use fubbik_db::repo::{chunk_version, feature};
+
+    let Some(overlay) = feature::bound_feature_for_chunk(pool, user_id, branch, id).await? else {
+        return Ok(None);
+    };
+    let base = get(pool, user_id, id).await?;
+
+    let unsupported = overlay_unsupported_fields(body);
+    if !unsupported.is_empty() {
+        return Err(AppError::Validation(format!(
+            "fields not supported on a branch overlay: {}. Allowed: title, content, type, rationale, alternatives, consequences, summary",
+            unsupported.join(", ")
+        )));
+    }
+    let mut delta = serde_json::Map::new();
+    if let Some(title) = body.title.as_deref() {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::Validation("title is required".into()));
+        }
+        check_len(trimmed, 200, "title")?;
+        delta.insert("title".into(), trimmed.into());
+    }
+    if let Some(v) = body.content.as_deref() {
+        check_len(v, 50_000, "content")?;
+        delta.insert("content".into(), v.into());
+    }
+    if let Some(v) = body.chunk_type.as_deref() {
+        check_len(v, 20, "type")?;
+        delta.insert("type".into(), v.into());
+    }
+    if let Some(v) = body.rationale.as_deref() {
+        check_len(v, 5_000, "rationale")?;
+        delta.insert("rationale".into(), v.into());
+    }
+    if let Some(v) = body.consequences.as_deref() {
+        check_len(v, 5_000, "consequences")?;
+        delta.insert("consequences".into(), v.into());
+    }
+    if let Some(v) = body.alternatives.as_ref() {
+        delta.insert("alternatives".into(), serde_json::json!(v));
+    }
+    if let Some(v) = body.summary.as_ref() {
+        if let Some(s) = v {
+            check_len(s, 500, "summary")?;
+        }
+        delta.insert("summary".into(), serde_json::json!(v));
+    }
+
+    // Read-merge-upsert in one transaction under the base chunk's row lock,
+    // so concurrent PATCHes on the same branch serialize instead of losing
+    // fields. The overlay's own `version` counter is bumped on every write.
+    let mut tx = pool.begin().await?;
+    if !fubbik_db::repo::chunk::lock_for_update_in(&mut tx, user_id, id).await? {
+        return Err(AppError::NotFound("chunk".into()));
+    }
+    let (existing, overlay_version) = feature::delta_state_in(&mut tx, id, &overlay.id)
+        .await?
+        .unwrap_or_default();
+    if let Some(expected) = body.expected_version {
+        let base_version = chunk_version::current_version(&mut tx, id).await?;
+        let actual = base_version + overlay_version;
+        if actual != expected {
+            return Err(AppError::Conflict(format!(
+                "chunk was modified since you read it (expectedVersion {expected}, currentVersion {actual}); re-read the chunk and merge your change"
+            )));
+        }
+    }
+    // The upsert replaces wholesale, so carry earlier keys forward.
+    let mut merged = existing.as_object().cloned().unwrap_or_default();
+    for (k, v) in delta {
+        merged.insert(k, v);
+    }
+    let merged = serde_json::Value::Object(merged);
+    if merged.as_object().is_some_and(|m| !m.is_empty()) {
+        feature::upsert_delta_versioned_in(
+            &mut tx,
+            &fubbik_db::new_id(),
+            id,
+            &overlay.id,
+            user_id,
+            &merged,
+        )
+        .await?
+        .ok_or_else(|| AppError::NotFound("chunk".into()))?;
+    }
+    tx.commit().await?;
+
+    let mut chunk = serde_json::to_value(&base)
+        .map_err(|e| AppError::Validation(format!("failed to serialise chunk for overlay: {e}")))?;
+    if let (Some(target), Some(source)) = (chunk.as_object_mut(), merged.as_object()) {
+        for (k, v) in source {
+            target.insert(k.clone(), v.clone());
+        }
+    }
+    Ok(Some(OverlayWrite {
+        chunk,
+        feature: overlay,
+    }))
 }
 
 pub async fn history(
@@ -685,6 +877,7 @@ pub async fn get_detail(
     user_id: &str,
     id: &str,
     active_feature_ids: &[String],
+    branch: Option<&str>,
 ) -> AppResult<super::dto::ChunkDetail> {
     use fubbik_db::repo::{chunk_meta, connection, feature, requirement, space, tag};
 
@@ -700,6 +893,21 @@ pub async fn get_detail(
     let chunk_ids = [id.to_string()];
     let requirements = requirement::requirements_for_chunks(pool, &chunk_ids, user_id).await?;
     let all_deltas = feature::deltas_for_chunk(pool, id, user_id).await?;
+    let version = {
+        let mut connection = pool.acquire().await?;
+        let mut v = fubbik_db::repo::chunk_version::current_version(&mut connection, id).await?;
+        // On a branch the version also counts overlay writes (see
+        // `update_on_branch`), so `expectedVersion` round-trips.
+        if let Some(b) = branch
+            && let Some(f) = feature::bound_feature_for_chunk(pool, user_id, b, id).await?
+        {
+            v += feature::delta_state_in(&mut connection, id, &f.id)
+                .await?
+                .map(|(_, ov)| ov)
+                .unwrap_or(0);
+        }
+        v
+    };
 
     // Node re-filters `requirements` on `r.chunkId === chunkId` before
     // counting (`service.ts:145`). That filter is a no-op — the query asked
@@ -729,6 +937,14 @@ pub async fn get_detail(
             referenced_in_session: false,
         });
 
+    // A branch-bound overlay (see `feature::bound_feature_for_chunk`) is
+    // applied after the globally active ones, so it wins.
+    let branch_feature_id = match branch {
+        Some(b) => feature::bound_feature_for_chunk(pool, user_id, b, id)
+            .await?
+            .map(|f| f.id),
+        None => None,
+    };
     let has_deltas = !all_deltas.is_empty();
     let mut applied_features: Vec<String> = Vec::new();
 
@@ -738,17 +954,21 @@ pub async fn get_detail(
     let mut resolved = serde_json::to_value(&chunk)
         .map_err(|e| AppError::Validation(format!("failed to serialise chunk for overlay: {e}")))?;
 
-    if !active_feature_ids.is_empty() && has_deltas {
+    if (!active_feature_ids.is_empty() || branch_feature_id.is_some()) && has_deltas {
         // `deltas_for_chunk` already returns `ORDER BY priority ASC, id
         // ASC`, which is the order Node's `.sort((a, b) => a.featurePriority
         // - b.featurePriority)` produces (JS sort is stable, so ties keep
         // the repository's order). Highest priority is applied last and
         // therefore wins a same-field conflict — see `resolve` in
         // `legacy/api/src/features/resolve.ts`.
-        for delta in all_deltas
+        let is_branch = |d: &&feature::DeltaWithFeature| {
+            branch_feature_id.as_deref() == Some(d.feature_id.as_str())
+        };
+        let globals = all_deltas
             .iter()
-            .filter(|d| active_feature_ids.contains(&d.feature_id))
-        {
+            .filter(|d| active_feature_ids.contains(&d.feature_id) && !is_branch(d));
+        let branch_deltas = all_deltas.iter().filter(is_branch);
+        for delta in globals.chain(branch_deltas) {
             // A delta whose JSONB is not an object (`null`, an array, a
             // scalar) is skipped. Node's `{ ...resolvedChunk, ...d.delta }`
             // treats `null`/scalars the same way; for an *array* it would
@@ -766,6 +986,7 @@ pub async fn get_detail(
     }
 
     Ok(super::dto::ChunkDetail {
+        version,
         chunk: resolved,
         connections,
         spaces,

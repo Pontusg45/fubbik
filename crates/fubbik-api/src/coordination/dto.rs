@@ -1,4 +1,4 @@
-use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry, TaskClaim};
+use fubbik_db::repo::coordination::{ActiveRun, AgentRun, CoordinationEntry, TaskClaim};
 
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +22,40 @@ pub struct BoardQuery {
     pub run_id: Option<String>,
     pub after_sequence: Option<i64>,
     pub limit: Option<i64>,
+    /// Long-poll: when nothing is new after `afterSequence`, block up to this
+    /// many seconds (max 50) until the board changes.
+    pub wait_seconds: Option<i64>,
+}
+
+pub const MAX_WAIT_SECONDS: i64 = 50;
+
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveBoardQuery {
+    pub space_id: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRunsResponse {
+    pub runs: Vec<ActiveRun>,
+}
+
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimNextBody {
+    pub run_id: String,
+    pub lease_seconds: Option<i64>,
+    /// Only claim tasks for this space or with no space.
+    pub space_id: Option<String>,
+}
+
+/// `claim` and `task` are both null when no task is ready.
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimNextResponse {
+    pub claim: Option<TaskClaim>,
+    pub task: Option<fubbik_db::repo::plan::PlanTask>,
 }
 
 #[derive(Debug, Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
@@ -101,6 +135,7 @@ pub struct BoardTask {
     pub description: Option<String>,
     pub status: String,
     pub order: i32,
+    pub space_id: Option<String>,
     pub depends_on: Vec<String>,
 }
 

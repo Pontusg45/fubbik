@@ -38,7 +38,6 @@ use crate::auth::CurrentUser;
 use crate::context::dto::parse_max_tokens;
 use crate::context::resolvers::resolve_for_files;
 use crate::context::routes::budget_and_format;
-use crate::context::service::enrich_chunks;
 use crate::error::ApiResult;
 use crate::extract::Query;
 
@@ -75,6 +74,7 @@ fn to_governing_behaviors(
 pub async fn for_file(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    crate::extract::RequestBranch(branch): crate::extract::RequestBranch,
     Query(query): Query<ForFileQuery>,
 ) -> ApiResult<axum::Json<ForFileResponse>> {
     let format = query.format.unwrap_or_default();
@@ -105,11 +105,12 @@ pub async fn for_file(
         query.space_id.as_deref(),
     )
     .await?;
-    let chunks = enrich_chunks(
+    let chunks = crate::context::service::enrich_chunks_on_branch(
         &state.pool,
         &user.id,
         &ids,
         state.features.enabled(fubbik_config::Feature::Overlays),
+        branch.as_deref(),
     )
     .await?;
     let structured = budget_and_format(chunks, max_tokens);

@@ -716,3 +716,246 @@ async fn every_coordination_endpoint_requires_a_session(pool: sqlx::PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn claim_next_and_active_runs_work_over_http(pool: sqlx::PgPool) {
+    // Given a plan with one task and a joined run
+    let app = TestApp::new(pool);
+    let user = signup(app.clone(), "claim-next@example.test").await;
+    let (plan_id, task_id) = create_plan(app.clone(), &user).await;
+    let run = join_run(app.clone(), &user, &plan_id, "worker").await;
+    let run_id = run["id"].as_str().unwrap();
+    let path = format!("/api/plans/{plan_id}/board/claim-next");
+
+    // When the run claims the next task
+    let first = send(
+        app.clone(),
+        &user,
+        "POST",
+        &path,
+        Some(serde_json::json!({ "runId": run_id })),
+    )
+    .await;
+    // Then it gets the task and a claim
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = json(first).await;
+    assert_eq!(first["task"]["id"], task_id);
+    assert_eq!(first["claim"]["agentRunId"], run_id);
+
+    // And a second call finds nothing ready
+    let second = json(
+        send(
+            app.clone(),
+            &user,
+            "POST",
+            &path,
+            Some(serde_json::json!({ "runId": run_id })),
+        )
+        .await,
+    )
+    .await;
+    assert!(second["claim"].is_null() && second["task"].is_null());
+
+    // And the run shows up as active with its claim
+    let active = send(app.clone(), &user, "GET", "/api/board/active", None).await;
+    assert_eq!(active.status(), StatusCode::OK);
+    let active = json(active).await;
+    assert_eq!(active["runs"][0]["runId"], run_id);
+    assert_eq!(active["runs"][0]["planTitle"], "Coordinate");
+    assert_eq!(active["runs"][0]["claims"][0]["taskId"], task_id);
+
+    // And a short long-poll returns the board
+    let waited = send(
+        app,
+        &user,
+        "GET",
+        &format!("/api/plans/{plan_id}/board?afterSequence=999&waitSeconds=1"),
+        None,
+    )
+    .await;
+    assert_eq!(waited.status(), StatusCode::OK);
+}
+
+async fn make_space(app: TestApp, user: &TestUser, name: &str) -> String {
+    let response = send(
+        app,
+        user,
+        "POST",
+        "/api/spaces",
+        Some(serde_json::json!({ "name": name })),
+    )
+    .await;
+    assert!(response.status().is_success());
+    json(response).await["id"].as_str().unwrap().to_string()
+}
+
+async fn make_workspace(app: TestApp, user: &TestUser, name: &str, spaces: &[&str]) -> String {
+    let response = send(
+        app.clone(),
+        user,
+        "POST",
+        "/api/workspaces",
+        Some(serde_json::json!({ "name": name })),
+    )
+    .await;
+    assert!(response.status().is_success());
+    let id = json(response).await["id"].as_str().unwrap().to_string();
+    for space in spaces {
+        let added = send(
+            app.clone(),
+            user,
+            "POST",
+            &format!("/api/workspaces/{id}/spaces"),
+            Some(serde_json::json!({ "spaceId": space })),
+        )
+        .await;
+        assert!(added.status().is_success());
+    }
+    id
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn multi_project_plan_filters_claims_by_space_and_checks_ownership(pool: sqlx::PgPool) {
+    // Given a workspace of two spaces and a plan with one task per space
+    let app = TestApp::new(pool);
+    let user = signup(app.clone(), "multi@coord.test").await;
+    let front = make_space(app.clone(), &user, "front").await;
+    let back = make_space(app.clone(), &user, "back").await;
+    let ws = make_workspace(app.clone(), &user, "product", &[&front, &back]).await;
+    let created = send(
+        app.clone(),
+        &user,
+        "POST",
+        "/api/plans",
+        Some(serde_json::json!({
+            "title": "Cross-repo",
+            "workspaceId": ws,
+            "tasks": [
+                { "title": "backend work", "spaceId": back },
+                { "title": "frontend work", "spaceId": front }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let plan = json(created).await;
+    let plan_id = plan["id"].as_str().unwrap();
+    assert_eq!(plan["workspaceId"], ws);
+
+    // Then the detail and board expose the fields
+    let detail = json(
+        send(
+            app.clone(),
+            &user,
+            "GET",
+            &format!("/api/plans/{plan_id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(detail["plan"]["workspaceId"], ws);
+    assert_eq!(detail["tasks"][0]["spaceId"], back);
+    let worker = join_run(app.clone(), &user, plan_id, "front-worker").await;
+    let board = json(
+        send(
+            app.clone(),
+            &user,
+            "GET",
+            &format!("/api/plans/{plan_id}/board"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(board["tasks"][1]["spaceId"], front);
+
+    // And claim-next with spaceId skips the other project's (earlier) task
+    let claimed = json(
+        send(
+            app.clone(),
+            &user,
+            "POST",
+            &format!("/api/plans/{plan_id}/board/claim-next"),
+            Some(serde_json::json!({ "runId": worker["id"], "spaceId": front })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(claimed["task"]["title"], "frontend work");
+    let none = json(
+        send(
+            app.clone(),
+            &user,
+            "POST",
+            &format!("/api/plans/{plan_id}/board/claim-next"),
+            Some(serde_json::json!({ "runId": worker["id"], "spaceId": front })),
+        )
+        .await,
+    )
+    .await;
+    assert!(none["task"].is_null());
+
+    // And a plan list by space matches through the workspace
+    let listed = json(
+        send(
+            app.clone(),
+            &user,
+            "GET",
+            &format!("/api/plans?spaceId={front}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let by_ws = json(
+        send(
+            app.clone(),
+            &user,
+            "GET",
+            &format!("/api/plans?workspaceId={ws}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(by_ws.as_array().unwrap().len(), 1);
+
+    // And another user's workspace or space is refused
+    let other = signup(app.clone(), "other@coord.test").await;
+    let theirs = make_space(app.clone(), &other, "theirs").await;
+    let their_ws = make_workspace(app.clone(), &other, "theirs-ws", &[]).await;
+    let bad_ws = send(
+        app.clone(),
+        &user,
+        "PATCH",
+        &format!("/api/plans/{plan_id}"),
+        Some(serde_json::json!({ "workspaceId": their_ws })),
+    )
+    .await;
+    assert_eq!(bad_ws.status(), StatusCode::NOT_FOUND);
+    let task_id = detail["tasks"][0]["id"].as_str().unwrap();
+    let bad_space = send(
+        app.clone(),
+        &user,
+        "PATCH",
+        &format!("/api/plans/{plan_id}/tasks/{task_id}"),
+        Some(serde_json::json!({ "spaceId": theirs })),
+    )
+    .await;
+    assert_eq!(bad_space.status(), StatusCode::NOT_FOUND);
+    // And an explicit null clears the task space
+    let cleared = json(
+        send(
+            app,
+            &user,
+            "PATCH",
+            &format!("/api/plans/{plan_id}/tasks/{task_id}"),
+            Some(serde_json::json!({ "spaceId": null })),
+        )
+        .await,
+    )
+    .await;
+    assert!(cleared["spaceId"].is_null());
+}

@@ -1252,3 +1252,120 @@ async fn merge_is_user_scoped_on_the_feature_side(pool: sqlx::PgPool) {
         "Bob's delta must not be deleted"
     );
 }
+
+// ---------------------------------------------------------------------------
+// branch binding
+// ---------------------------------------------------------------------------
+
+#[sqlx::test]
+async fn branch_binding_is_unique_per_open_space_branch_and_frees_on_archive(pool: sqlx::PgPool) {
+    let uid = seed_user(&pool, "bind@b.test").await;
+    let s1 = a_space(&pool, &uid, "one").await;
+    let s2 = a_space(&pool, &uid, "two").await;
+    let new = |name: &str, prio: i32, space: &str, branch: &str| {
+        let id = fubbik_db::new_id();
+        let (name, space, branch) = (name.to_string(), space.to_string(), branch.to_string());
+        let pool = pool.clone();
+        let uid = uid.clone();
+        async move {
+            feature::create_bound(
+                &pool,
+                &id,
+                &uid,
+                &name,
+                None,
+                prio,
+                None,
+                Some((&space, &branch)),
+            )
+            .await
+            .map(|f| f.id)
+        }
+    };
+    let first = new("a", 1, &s1, "feat/x").await.unwrap();
+    // Same branch in another space, and another branch in the same space, are fine.
+    new("b", 2, &s2, "feat/x").await.unwrap();
+    new("c", 3, &s1, "feat/y").await.unwrap();
+    // A second open overlay for (s1, feat/x) is rejected.
+    assert!(new("d", 4, &s1, "feat/x").await.is_err());
+
+    let found = feature::find_bound(&pool, &uid, &s1, "feat/x")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.id, first);
+    assert_eq!(found.branch.as_deref(), Some("feat/x"));
+    assert_eq!(found.bound_space_id.as_deref(), Some(s1.as_str()));
+
+    // Archiving frees the slot and stops it matching.
+    feature::update(
+        &pool,
+        &first,
+        &uid,
+        FeaturePatch {
+            status: Some("archived".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        feature::find_bound(&pool, &uid, &s1, "feat/x")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    new("e", 5, &s1, "feat/x").await.unwrap();
+
+    // Unbound features are unaffected and list filters by branch.
+    a_feature(&pool, &uid, "plain", 6).await;
+    let list = feature::list(
+        &pool,
+        &uid,
+        &ListParams {
+            branch: Some("feat/y"),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].branch.as_deref(), Some("feat/y"));
+}
+
+#[sqlx::test]
+async fn bound_feature_for_chunk_needs_the_chunk_in_the_bound_space(pool: sqlx::PgPool) {
+    let uid = seed_user(&pool, "bound@b.test").await;
+    let s1 = a_space(&pool, &uid, "one").await;
+    let chunk_in = a_chunk(&pool, &uid, "in").await;
+    let chunk_out = a_chunk(&pool, &uid, "out").await;
+    sqlx::query("INSERT INTO chunk_space (chunk_id, space_id) VALUES ($1, $2)")
+        .bind(&chunk_in)
+        .bind(&s1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let id = fubbik_db::new_id();
+    feature::create_bound(&pool, &id, &uid, "f", None, 1, None, Some((&s1, "b")))
+        .await
+        .unwrap();
+
+    assert!(
+        feature::bound_feature_for_chunk(&pool, &uid, "b", &chunk_in)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        feature::bound_feature_for_chunk(&pool, &uid, "b", &chunk_out)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        feature::bound_feature_for_chunk(&pool, &uid, "other", &chunk_in)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

@@ -13,18 +13,171 @@ pub use protocol::run;
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
+/// Startup settings for [`Server`].
+#[derive(Debug, Clone, Default)]
+pub struct ServerOptions {
+    /// Default space: a space id, or `"auto"` to detect it once from the
+    /// process cwd (git remote + path, like `fubbik space current`).
+    pub space: Option<String>,
+    /// Agent identity sent as `X-Fubbik-Agent` so writes can be attributed.
+    pub agent: Option<String>,
+    /// Git branch override, sent as `X-Fubbik-Branch`. When unset the branch
+    /// is detected from the process cwd (`git rev-parse --abbrev-ref HEAD`;
+    /// a detached HEAD means no branch).
+    pub branch: Option<String>,
+}
+
 pub struct Server {
     api: ApiClient,
+    /// Space injected as `spaceId` into tools that accept one and were called
+    /// without it. A caller passes `spaceId: "*"` to opt out.
+    default_space: Option<String>,
+    /// Pending `--space auto`, resolved by [`Server::resolve_auto_space`].
+    auto_space: bool,
+    /// Human-readable detail about how the default space was chosen.
+    space_note: String,
     /// Enabled feature keys, fetched once on first use. `None` = unknown.
     capabilities: tokio::sync::OnceCell<Option<Vec<String>>>,
+    /// Explicit `--branch`; skips cwd detection.
+    branch_override: bool,
 }
 
 impl Server {
     pub fn new(base_url: impl Into<String>) -> Self {
+        Self::with_options(base_url, ServerOptions::default())
+    }
+
+    pub fn with_options(base_url: impl Into<String>, options: ServerOptions) -> Self {
+        let clean = |value: Option<String>| {
+            value
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let space = clean(options.space);
+        let auto_space = space.as_deref() == Some("auto");
+        let branch = clean(options.branch);
+        let api = ApiClient::new(base_url).with_agent(clean(options.agent));
+        api.set_branch(branch.clone());
         Self {
-            api: ApiClient::new(base_url),
+            api,
+            branch_override: branch.is_some(),
+            default_space: if auto_space { None } else { space },
+            auto_space,
+            space_note: String::new(),
             capabilities: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// Detects the git branch of the process cwd unless `--branch` was given.
+    /// Detached HEAD, no git or no repo leave it unset.
+    pub fn detect_branch(&mut self) {
+        if self.branch_override {
+            return;
+        }
+        let branch = std::process::Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|value| !value.is_empty() && value != "HEAD");
+        self.api.set_branch(branch);
+    }
+
+    /// Resolves `--space auto` once, from the process cwd. On no match or an
+    /// unreachable API the server simply runs unscoped (and says so in
+    /// `whoami`), so a missing space never prevents the MCP server starting.
+    pub async fn resolve_auto_space(&mut self) {
+        if !self.auto_space {
+            return;
+        }
+        self.auto_space = false;
+        let cwd = std::env::current_dir()
+            .ok()
+            .map(|path| path.to_string_lossy().into_owned());
+        let remote = std::process::Command::new("git")
+            .args(["config", "--get", "remote.origin.url"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|value| !value.is_empty());
+        match self
+            .api
+            .detect_space(cwd.as_deref(), remote.as_deref())
+            .await
+        {
+            Ok(Some(space)) => {
+                self.default_space = space.get("id").and_then(Value::as_str).map(str::to_string);
+                self.space_note = format!(
+                    "auto-detected from {}: {}",
+                    cwd.as_deref().unwrap_or("?"),
+                    space.get("name").and_then(Value::as_str).unwrap_or("?")
+                );
+            }
+            Ok(None) => {
+                self.space_note = format!(
+                    "auto: no space matches {}; running unscoped",
+                    cwd.as_deref().unwrap_or("?")
+                );
+            }
+            Err(error) => {
+                self.space_note = format!("auto: detection failed ({error}); running unscoped");
+            }
+        }
+    }
+
+    /// Applies the server's default space to a tool call: injects `spaceId`
+    /// for tools whose schema has one when the caller omitted it, and strips
+    /// the `"*"` opt-out sentinel.
+    fn apply_default_space(&self, name: &str, mut arguments: Value) -> Value {
+        let accepts_space = tools().iter().any(|tool| {
+            tool["name"] == name && tool["inputSchema"]["properties"].get("spaceId").is_some()
+        });
+        if !accepts_space {
+            return arguments;
+        }
+        // Mutating plan tools set a plan/task's own space; never default it.
+        let inject_default = !matches!(name, "add_plan_task" | "update_plan_task");
+        let Some(object) = arguments.as_object_mut() else {
+            return arguments;
+        };
+        match object.get("spaceId").and_then(Value::as_str) {
+            Some("*") => {
+                object.remove("spaceId");
+            }
+            Some(_) => {}
+            None if inject_default => {
+                if let Some(space) = &self.default_space {
+                    object.insert("spaceId".into(), json!(space));
+                }
+            }
+            None => {}
+        }
+        arguments
+    }
+
+    fn instructions(&self) -> String {
+        match &self.default_space {
+            Some(space) => format!(
+                "fubbik is scoped to space {space} by default; pass spaceId \"*\" to a tool to search all spaces. Call whoami for details."
+            ),
+            None => "fubbik is not scoped to a space; tools take an optional spaceId.".into(),
+        }
+    }
+
+    fn whoami(&self) -> Value {
+        json!({
+            "server": "fubbik",
+            "version": env!("CARGO_PKG_VERSION"),
+            "defaultSpaceId": self.default_space,
+            "spaceNote": if self.space_note.is_empty() { Value::Null } else { json!(self.space_note) },
+            "agent": self.api.agent(),
+            "branch": self.api.branch(),
+            "runId": self.api.run_id(),
+            "cwd": std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+            "note": "Tools with a spaceId default to defaultSpaceId (global chunks are always included); pass spaceId \"*\" to search all spaces."
+        })
     }
 
     async fn enabled_features(&self) -> Option<&[String]> {
@@ -45,7 +198,8 @@ impl Server {
             "initialize" => Ok(json!({
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "fubbik", "version": env!("CARGO_PKG_VERSION") }
+                "serverInfo": { "name": "fubbik", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": self.instructions()
             })),
             "ping" => Ok(json!({})),
             "tools/list" => {
@@ -84,6 +238,7 @@ impl Server {
         if !arguments.is_object() {
             bail!("arguments must be an object");
         }
+        let arguments = self.apply_default_space(name, arguments);
         if !features::is_enabled(name, self.enabled_features().await)
             && let Some(key) = features::feature_for_tool(name)
         {
@@ -119,7 +274,15 @@ impl Server {
             return self.call_task_tool(name, &arguments).await;
         }
         if tool_groups::coordination::handles(name) {
-            return tool_groups::coordination::call(&self.api, name, &arguments).await;
+            let result = tool_groups::coordination::call(&self.api, name, &arguments).await;
+            // After joining a board, attribute this agent's later writes to the run.
+            if name == "join_board"
+                && let Ok(value) = &result
+                && let Some(run_id) = value["structuredContent"]["id"].as_str()
+            {
+                self.api.set_run_id(Some(run_id.to_string()));
+            }
+            return result;
         }
         if tool_groups::plan::handles(name) {
             return tool_groups::plan::call(&self.api, name, &arguments).await;
@@ -142,12 +305,18 @@ impl Server {
                 push_string_query(&mut query, &arguments, "tags", "tags");
                 self.api.get("/api/chunks", &query).await?
             }
+            "whoami" => self.whoami(),
             "get_chunk" => {
                 let id = required_string(&arguments, "id")?;
                 self.api.get(&format!("/api/chunks/{id}"), &[]).await?
             }
             "create_chunk" => {
                 let mut body = arguments.clone();
+                // Agent-written chunks are drafts needing review unless the
+                // caller explicitly claims another origin.
+                if body.get("origin").is_none_or(Value::is_null) {
+                    body["origin"] = json!("ai");
+                }
                 if let Some(space_id) = body
                     .as_object_mut()
                     .and_then(|object| object.remove("spaceId"))
@@ -167,6 +336,28 @@ impl Server {
                 push_string_query(&mut query, &arguments, "status", "status");
                 self.api.get("/api/requirements", &query).await?
             }
+            "bind_branch_overlay" => {
+                let branch = self.api.branch().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "no git branch detected (detached HEAD or not a repo); start the MCP server with --branch"
+                    )
+                })?;
+                let space_id = required_string(&arguments, "spaceId").map_err(|_| {
+                    anyhow::anyhow!("spaceId is required (no default space: start with --space)")
+                })?;
+                let name = arguments
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("branch: {branch}"));
+                let body = json!({
+                    "name": name,
+                    "branch": branch,
+                    "boundSpaceId": space_id,
+                    "description": arguments.get("description").cloned().unwrap_or(Value::Null),
+                });
+                self.api.send(Method::POST, "/api/features", body).await?
+            }
             "update_chunk" => {
                 let id = required_string(&arguments, "id")?;
                 let mut body = arguments.clone();
@@ -182,6 +373,7 @@ impl Server {
                 let mut query = Vec::new();
                 push_string_query(&mut query, &arguments, "tag", "tag");
                 push_string_query(&mut query, &arguments, "spaceId", "spaceId");
+                push_string_query(&mut query, &arguments, "agent", "agent");
                 self.api.get("/api/chunks/updates", &query).await?
             }
             "propose_chunk_update" => {
@@ -510,14 +702,17 @@ impl Server {
         chunk_ids.dedup();
         let context = context_text(
             self.api
-                .get(
-                    "/api/context/for-plan",
-                    &[
+                .get("/api/context/for-plan", &{
+                    let mut query = vec![
                         ("planId", plan_id.to_string()),
                         ("maxTokens", max_tokens),
                         ("format", "structured-md".into()),
-                    ],
-                )
+                    ];
+                    if task.is_some() {
+                        query.push(("taskId", task_id.to_string()));
+                    }
+                    query
+                })
                 .await?,
         );
         let header = if task.is_some() {
@@ -854,18 +1049,36 @@ pub fn tools() -> Vec<Value> {
             ),
         ),
         tool(
+            "whoami",
+            "Show this MCP server's scope: default space, agent label, git branch, joined board run, working directory",
+            object(json!({}), &[]),
+        ),
+        tool(
+            "bind_branch_overlay",
+            "Create a knowledge overlay bound to the current space and git branch. Afterwards update_chunk calls from this branch are written to the overlay instead of the base chunk (the response says writtenToFeature), and reads from this branch see them; other branches and main are unaffected. Opt-in: nothing is bound until you call this. Merge the feature (POST /api/features/{id}/merge) when the branch lands.",
+            object(
+                json!({
+                    "spaceId": {"type":"string"},
+                    "name": {"type":"string"},
+                    "description": {"type":"string"}
+                }),
+                &[],
+            ),
+        ),
+        tool(
             "get_chunk",
-            "Get full details for a chunk",
+            "Get full details for a chunk, including its current `version` (pass it as expectedVersion to update_chunk)",
             object(json!({"id":{"type":"string"}}), &["id"]),
         ),
         tool(
             "create_chunk",
-            "Create a knowledge chunk",
+            "Create a knowledge chunk. By default the chunk is created with origin \"ai\" (a draft awaiting human review); pass origin \"human\" only when a person asked for it to be created already approved.",
             object(
                 json!({
                     "title":{"type":"string"}, "content":{"type":"string"}, "type":{"type":"string"},
                     "tags":{"type":"array","items":{"type":"string"}}, "spaceId":{"type":"string"},
-                    "updateTag":{"type":"string"}
+                    "updateTag":{"type":"string"},
+                    "origin":{"type":"string","enum":["ai","human"],"description":"Defaults to \"ai\" (draft, needs review)."}
                 }),
                 &["title", "content"],
             ),
@@ -887,11 +1100,12 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "update_chunk",
-            "Update a knowledge chunk",
+            "Update a knowledge chunk directly. For substantive title/content edits to an existing chunk prefer propose_chunk_update, which goes through review instead of overwriting. Pass expectedVersion (the `version` from get_chunk) so a concurrent edit is detected: on a conflict error, re-read the chunk with get_chunk, merge your change into the latest content, and retry with the new version.",
             object(
                 json!({
                     "id":{"type":"string"}, "title":{"type":"string"}, "content":{"type":"string"},
-                    "type":{"type":"string"}, "rationale":{"type":"string"}, "updateTag":{"type":"string"}
+                    "type":{"type":"string"}, "rationale":{"type":"string"}, "updateTag":{"type":"string"},
+                    "expectedVersion":{"type":"integer","minimum":1,"description":"The chunk version you read (get_chunk -> version). The update is rejected with a conflict if the chunk changed since."}
                 }),
                 &["id"],
             ),
@@ -901,7 +1115,8 @@ pub fn tools() -> Vec<Value> {
             "List tagged knowledge updates",
             object(
                 json!({
-                    "tag":{"type":"string"}, "spaceId":{"type":"string"}
+                    "tag":{"type":"string"}, "spaceId":{"type":"string"},
+                    "agent":{"type":"string","description":"Only updates written by this agent label"}
                 }),
                 &["tag"],
             ),
@@ -1115,8 +1330,8 @@ mod tests {
         let count = names.len();
         names.sort_unstable();
         names.dedup();
-        // Then all fifty-three tools are unique and expose object schemas
-        assert_eq!(count, 53);
+        // Then all fifty-seven tools are unique and expose object schemas
+        assert_eq!(count, 57);
         assert_eq!(names.len(), count);
         assert!(
             catalog
@@ -1585,5 +1800,349 @@ mod tests {
         // Then capabilities were requested a single time
         let requests = mock.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::{Server, ServerOptions};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_partial_json, header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn call(server: &Server, name: &str, arguments: Value) -> Value {
+        server
+            .handle(json!({
+                "jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":name,"arguments":arguments}
+            }))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn create_chunk_defaults_origin_to_ai_but_honours_an_explicit_origin() {
+        let api = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chunks"))
+            .and(body_partial_json(json!({"origin":"ai"})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":"a"})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/chunks"))
+            .and(body_partial_json(json!({"origin":"human"})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":"h"})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let server = Server::new(api.uri());
+
+        let default = call(&server, "create_chunk", json!({"title":"t","content":"c"})).await;
+        let explicit = call(
+            &server,
+            "create_chunk",
+            json!({"title":"t","content":"c","origin":"human"}),
+        )
+        .await;
+
+        assert_eq!(default["result"]["structuredContent"]["id"], "a");
+        assert_eq!(explicit["result"]["structuredContent"]["id"], "h");
+    }
+
+    #[tokio::test]
+    async fn update_chunk_passes_expected_version_and_surfaces_a_conflict() {
+        let api = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/chunks/c1"))
+            .and(body_partial_json(
+                json!({"expectedVersion":3,"content":"x"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(409).set_body_json(json!({"message":"currentVersion 4"})),
+            )
+            .mount(&api)
+            .await;
+        let server = Server::new(api.uri());
+
+        let response = call(
+            &server,
+            "update_chunk",
+            json!({"id":"c1","content":"x","expectedVersion":3}),
+        )
+        .await;
+
+        let message = response["error"]["message"].as_str().unwrap();
+        assert!(message.contains("409") && message.contains("currentVersion 4"));
+    }
+
+    #[tokio::test]
+    async fn default_space_is_injected_unless_the_caller_passes_one_or_star() {
+        let api = MockServer::start().await;
+        for (space, hits) in [("proj", 1u64), ("other", 1)] {
+            Mock::given(method("GET"))
+                .and(path("/api/chunks"))
+                .and(query_param("spaceId", space))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunks":[]})))
+                .expect(hits)
+                .mount(&api)
+                .await;
+        }
+        // The `*` call must reach the API with no spaceId at all.
+        Mock::given(method("GET"))
+            .and(path("/api/chunks"))
+            .and(query_param("search", "all"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunks":[]})))
+            .mount(&api)
+            .await;
+        let server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: Some("proj".into()),
+                agent: None,
+                branch: None,
+            },
+        );
+
+        call(&server, "search_chunks", json!({"query":"a"})).await;
+        call(
+            &server,
+            "search_chunks",
+            json!({"query":"b","spaceId":"other"}),
+        )
+        .await;
+        call(
+            &server,
+            "search_chunks",
+            json!({"query":"all","spaceId":"*"}),
+        )
+        .await;
+
+        let requests = api.received_requests().await.unwrap();
+        let star = requests
+            .iter()
+            .find(|r| r.url.query().unwrap_or("").contains("search=all"))
+            .unwrap();
+        assert!(!star.url.query().unwrap().contains("spaceId"));
+    }
+
+    #[tokio::test]
+    async fn claim_next_task_gets_the_default_space_but_task_writes_do_not() {
+        let api = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/plans/p1/board/claim-next"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"claim":null,"task":null})),
+            )
+            .mount(&api)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/plans/p1/tasks/t1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"t1"})))
+            .mount(&api)
+            .await;
+        let server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: Some("proj".into()),
+                agent: None,
+                branch: None,
+            },
+        );
+
+        call(
+            &server,
+            "claim_next_task",
+            json!({"planId":"p1","runId":"r1"}),
+        )
+        .await;
+        call(
+            &server,
+            "claim_next_task",
+            json!({"planId":"p1","runId":"r1","spaceId":"*"}),
+        )
+        .await;
+        call(
+            &server,
+            "update_plan_task",
+            json!({"planId":"p1","taskId":"t1","title":"x"}),
+        )
+        .await;
+
+        let requests = api.received_requests().await.unwrap();
+        let bodies: Vec<serde_json::Value> = requests
+            .iter()
+            .filter_map(|r| serde_json::from_slice(&r.body).ok())
+            .collect();
+        assert_eq!(bodies[0]["spaceId"], "proj");
+        assert!(bodies[1].get("spaceId").is_none());
+        assert!(bodies[2].get("spaceId").is_none());
+    }
+
+    #[tokio::test]
+    async fn create_chunk_gets_the_default_space_as_space_ids() {
+        let api = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/chunks"))
+            .and(body_partial_json(json!({"spaceIds":["proj"]})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":"a"})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: Some("proj".into()),
+                agent: None,
+                branch: None,
+            },
+        );
+        let response = call(&server, "create_chunk", json!({"title":"t","content":"c"})).await;
+        assert_eq!(response["result"]["isError"], false);
+    }
+
+    #[tokio::test]
+    async fn branch_is_sent_as_a_header_and_whoami_reports_it() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/chunks/c1"))
+            .and(wiremock::matchers::header("x-fubbik-branch", "feat/x"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk":{"id":"c1"}})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                branch: Some(" feat/x ".into()),
+                ..Default::default()
+            },
+        );
+        let response = call(&server, "get_chunk", json!({"id":"c1"})).await;
+        assert_eq!(response["result"]["isError"], false);
+        let whoami = call(&server, "whoami", json!({})).await;
+        assert_eq!(whoami["result"]["structuredContent"]["branch"], "feat/x");
+    }
+
+    #[tokio::test]
+    async fn bind_branch_overlay_creates_a_bound_feature() {
+        let api = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/features"))
+            .and(body_partial_json(
+                json!({"branch":"feat/x","boundSpaceId":"sp1","name":"branch: feat/x"}),
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id":"f1"})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: Some("sp1".into()),
+                branch: Some("feat/x".into()),
+                ..Default::default()
+            },
+        );
+        let response = call(&server, "bind_branch_overlay", json!({})).await;
+        assert_eq!(response["result"]["isError"], false);
+    }
+
+    #[tokio::test]
+    async fn auto_space_resolves_from_the_api_and_whoami_reports_it() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/spaces/detect"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"id":"sp1","name":"Fubbik"})),
+            )
+            .mount(&api)
+            .await;
+        let mut server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: Some("auto".into()),
+                branch: None,
+                agent: Some("codex".into()),
+            },
+        );
+        server.resolve_auto_space().await;
+
+        let whoami = call(&server, "whoami", json!({})).await;
+
+        let info = &whoami["result"]["structuredContent"];
+        assert_eq!(info["defaultSpaceId"], "sp1");
+        assert_eq!(info["agent"], "codex");
+        let init = server
+            .handle(json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}))
+            .await
+            .unwrap();
+        assert!(
+            init["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("sp1")
+        );
+    }
+
+    #[tokio::test]
+    async fn auto_space_with_no_match_runs_unscoped() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/spaces/detect"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&api)
+            .await;
+        let mut server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: Some("auto".into()),
+                agent: None,
+                branch: None,
+            },
+        );
+        server.resolve_auto_space().await;
+        let whoami = call(&server, "whoami", json!({})).await;
+        assert_eq!(
+            whoami["result"]["structuredContent"]["defaultSpaceId"],
+            Value::Null
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_header_is_sent_and_the_run_id_follows_join_board() {
+        let api = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/plans/p1/board/runs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"run-9"})))
+            .mount(&api)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/chunks/c1"))
+            .and(header("x-fubbik-agent", "codex"))
+            .and(header("x-fubbik-run", "run-9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":"c1"})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let server = Server::with_options(
+            api.uri(),
+            ServerOptions {
+                space: None,
+                branch: None,
+                agent: Some("codex".into()),
+            },
+        );
+
+        call(
+            &server,
+            "join_board",
+            json!({"planId":"p1","handle":"codex"}),
+        )
+        .await;
+        let response = call(&server, "update_chunk", json!({"id":"c1","title":"x"})).await;
+
+        assert_eq!(response["result"]["isError"], false);
     }
 }

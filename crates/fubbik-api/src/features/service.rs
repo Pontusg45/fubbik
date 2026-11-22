@@ -49,6 +49,50 @@ fn validate_delta(delta: &serde_json::Map<String, serde_json::Value>) -> AppResu
     Ok(())
 }
 
+/// Validates a `(branch, boundSpaceId)` pair: both or neither, branch not blank.
+fn binding_from<'a>(
+    branch: Option<&'a str>,
+    space_id: Option<&'a str>,
+) -> AppResult<Option<(&'a str, &'a str)>> {
+    match (space_id.filter(|s| !s.is_empty()), branch.map(str::trim)) {
+        (None, None) | (None, Some("")) => Ok(None),
+        (Some(space), Some(branch)) if !branch.is_empty() => {
+            if branch.chars().count() > 100 {
+                return Err(AppError::Validation(
+                    "branch is at most 100 characters".into(),
+                ));
+            }
+            Ok(Some((space, branch)))
+        }
+        _ => Err(AppError::Validation(
+            "branch and boundSpaceId must be given together".into(),
+        )),
+    }
+}
+
+async fn require_space(pool: &PgPool, user_id: &str, space_id: &str) -> AppResult<()> {
+    fubbik_db::repo::space::find_by_id(pool, user_id, space_id)
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| AppError::NotFound("Space".into()))
+}
+
+/// The partial unique index turns a second open overlay for the same
+/// (space, branch) into a 409 instead of a 500.
+fn binding_conflict(err: AppError) -> AppError {
+    let by_constraint = match &err {
+        AppError::Database(sqlx::Error::Database(db)) => {
+            db.constraint() == Some("feature_branch_binding_idx")
+        }
+        _ => false,
+    };
+    if by_constraint || err.to_string().contains("feature_branch_binding_idx") {
+        AppError::Conflict("an open overlay is already bound to this space and branch".into())
+    } else {
+        err
+    }
+}
+
 pub async fn list_features(
     pool: &PgPool,
     user_id: &str,
@@ -61,6 +105,7 @@ pub async fn list_features(
             space_id: query.space_id.as_deref(),
             status: query.status.as_deref(),
             search: query.search.as_deref(),
+            branch: query.branch.as_deref(),
         },
     )
     .await
@@ -77,13 +122,17 @@ pub async fn create_feature(
     user_id: &str,
     body: CreateFeatureBody,
 ) -> AppResult<Feature> {
+    let binding = binding_from(body.branch.as_deref(), body.bound_space_id.as_deref())?;
+    if let Some((space_id, _)) = binding {
+        require_space(pool, user_id, space_id).await?;
+    }
     let priority = match body.priority {
         Some(p) => p,
         None => feature::max_priority(pool, user_id).await? + 1,
     };
 
     let id = fubbik_db::new_id();
-    let created = feature::create(
+    let created = feature::create_bound(
         pool,
         &id,
         user_id,
@@ -91,8 +140,10 @@ pub async fn create_feature(
         body.description.as_deref(),
         priority,
         body.color.as_deref(),
+        binding,
     )
-    .await?;
+    .await
+    .map_err(binding_conflict)?;
 
     // Node: `if (body.spaceIds && body.spaceIds.length > 0)` — an empty
     // array is a no-op on create (contrast the PATCH path, where an empty
@@ -151,8 +202,27 @@ pub async fn update_feature(
         )));
     }
 
-    let updated = feature::update(
-        pool,
+    let binding = match (body.branch.as_ref(), body.bound_space_id.as_ref()) {
+        (None, None) => None,
+        (Some(Some(b)), Some(Some(s))) => Some(
+            binding_from(Some(b.as_str()), Some(s.as_str()))?
+                .map(|(s, b)| (s.to_string(), b.to_string())),
+        ),
+        (Some(None), Some(None)) => Some(None),
+        _ => {
+            return Err(AppError::Validation(
+                "branch and boundSpaceId must be given together".into(),
+            ));
+        }
+    };
+    if let Some(Some((space_id, _))) = &binding {
+        require_space(pool, user_id, space_id).await?;
+    }
+
+    // Status/field update and the binding change commit together.
+    let mut tx = pool.begin().await?;
+    let mut updated = feature::update_in(
+        &mut tx,
         feature_id,
         user_id,
         FeaturePatch {
@@ -163,8 +233,22 @@ pub async fn update_feature(
             color: body.color,
         },
     )
-    .await?
+    .await
+    .map_err(binding_conflict)?
     .ok_or_else(|| AppError::NotFound("Feature".into()))?;
+
+    if let Some(binding) = binding {
+        updated = feature::set_binding_in(
+            &mut tx,
+            feature_id,
+            user_id,
+            binding.as_ref().map(|(s, b)| (s.as_str(), b.as_str())),
+        )
+        .await
+        .map_err(binding_conflict)?
+        .ok_or_else(|| AppError::NotFound("Feature".into()))?;
+    }
+    tx.commit().await?;
 
     // Node: `if (spaceIds !== undefined)` — an empty array here *does*
     // clear the associations, unlike on create.
@@ -280,7 +364,14 @@ pub async fn set_active_features(
 /// `mergeFeatureDeltas` — so a delta created in the gap is deleted by the
 /// merge without being applied. That race is Node's; it is not introduced
 /// here and not papered over.
-pub async fn merge_feature(pool: &PgPool, feature_id: &str, user_id: &str) -> AppResult<()> {
+///
+/// Returns the ids of merged chunks whose title or content changed; the route
+/// re-enriches those (like a normal chunk edit does).
+pub async fn merge_feature(
+    pool: &PgPool,
+    feature_id: &str,
+    user_id: &str,
+) -> AppResult<Vec<String>> {
     let found = feature::find_by_id(pool, feature_id, user_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Feature".into()))?;
@@ -301,17 +392,23 @@ pub async fn merge_feature(pool: &PgPool, feature_id: &str, user_id: &str) -> Ap
             },
         )
         .await?;
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     let pairs: Vec<(String, serde_json::Value)> = deltas
         .into_iter()
         .map(|d| (d.chunk_id, d.delta.0))
         .collect();
-    // The returned chunk ids are what Node hands to its fire-and-forget
-    // `enrichChunk` loop; there is no enrichment service in this port yet.
-    feature::merge_feature_deltas(pool, feature_id, user_id, &pairs).await?;
-    Ok(())
+    let text_changed: std::collections::HashSet<String> = pairs
+        .iter()
+        .filter(|(_, d)| d.get("title").is_some() || d.get("content").is_some())
+        .map(|(id, _)| id.clone())
+        .collect();
+    let affected = feature::merge_feature_deltas(pool, feature_id, user_id, &pairs).await?;
+    Ok(affected
+        .into_iter()
+        .filter(|id| text_changed.contains(id))
+        .collect())
 }
 
 pub async fn deltas_for_chunk(

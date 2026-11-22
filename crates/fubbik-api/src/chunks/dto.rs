@@ -5,6 +5,8 @@ use fubbik_db::repo::chunk::{Chunk, Enrichment, Sort};
 pub struct UpdatesQuery {
     pub tag: String,
     pub space_id: Option<String>,
+    /// Only updates written by this agent label (`X-Fubbik-Agent`).
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
@@ -33,6 +35,9 @@ pub struct TaggedUpdate {
     pub chunk_id: String,
     pub chunk_title: String,
     pub update_tag: Option<String>,
+    /// Agent that made the write (`X-Fubbik-Agent`), if it was attributed.
+    pub agent_label: Option<String>,
+    pub agent_run_id: Option<String>,
     pub version: i32,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: fubbik_db::timestamp::UtcTimestamp,
@@ -202,6 +207,10 @@ pub struct UpdateChunkBody {
     pub review_status: Option<String>,
     pub is_entry_point: Option<bool>,
     pub update_tag: Option<String>,
+    /// Optimistic concurrency: the chunk `version` (from `GET /api/chunks/{id}`)
+    /// the caller based this edit on. When set and the chunk has moved on, the
+    /// PATCH is rejected with 409 and nothing is written. Omit to overwrite.
+    pub expected_version: Option<i32>,
 }
 
 /// Deserializes an optional-and-nullable field into `Option<Option<T>>`.
@@ -391,6 +400,9 @@ pub struct ChunkListResponse {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChunkDetail {
+    /// Current version number of the chunk (1 for a never-edited chunk, +1 per
+    /// edit). Pass it back as `expectedVersion` on `PATCH /api/chunks/{id}`.
+    pub version: i32,
     /// The chunk row **after** active feature overlays have been applied.
     ///
     /// The Rust type is `serde_json::Value` because a delta is free-form

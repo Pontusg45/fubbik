@@ -20,6 +20,7 @@ pub(crate) fn feature_for_tool(name: &str) -> Option<&'static str> {
     match name {
         // Tasks are served by the plans router; `get_context_for_task` reads /api/plans.
         "add_task" | "list_tasks" | "complete_task" | "get_context_for_task" => Some("plans"),
+        "bind_branch_overlay" => Some("overlays"),
         "list_requirements"
         | "create_requirement"
         | "update_requirement_status"

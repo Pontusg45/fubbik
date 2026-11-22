@@ -174,7 +174,9 @@ Other agents can read what the app shows, and start and stop its processes and s
   weekly: dependencies, toolchain, worktrees; read-only, never commits or pushes). An existing CLAUDE.md is kept. Run
   `claude` in that folder and ask "what changed?".
 - **How it works:** the UI publishes a JSON view after every poll (`src/ui/mcp_publish.rs`), and `src/mcp.rs` answers from it,
-  so calls never wait on git or the network. For the knowledge base itself, use `fubbik mcp`.
+  so calls never wait on git or the network. For the knowledge base itself, use `fubbik mcp`
+  (`--space <id|auto>` / `FUBBIK_SPACE` scopes it to one project's space, `auto` detecting it from the launch directory;
+  `--agent` / `FUBBIK_AGENT` labels its chunk writes; the `whoami` tool shows the active scope).
 
 It is its own cargo workspace (not a member of the root one under `crates/`), so `cargo build --workspace` and CI never compile GPUI.
 It links `fubbik-api` and `fubbik-db` by path for the built-in server; their sqlx queries build from the checked-in `.sqlx/`

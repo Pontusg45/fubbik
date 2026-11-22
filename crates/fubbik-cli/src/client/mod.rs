@@ -78,6 +78,8 @@ pub struct Plan {
     #[serde(default)]
     pub space_id: Option<String>,
     #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
     pub codebase_name: Option<String>,
     #[serde(default)]
     pub task_total: i64,
@@ -100,6 +102,8 @@ pub struct PlanTask {
     pub status: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub space_id: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]

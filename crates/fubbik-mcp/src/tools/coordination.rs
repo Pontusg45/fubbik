@@ -4,13 +4,15 @@ use serde_json::{Value, json};
 
 use crate::api::ApiClient;
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 8] = [
     "join_board",
     "read_board",
     "claim_task",
     "update_board_task",
     "write_board_entry",
     "ack_board",
+    "claim_next_task",
+    "list_active_runs",
 ];
 
 pub(crate) fn handles(name: &str) -> bool {
@@ -36,6 +38,7 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
             push_string(&mut query, arguments, "runId", "runId");
             push_number(&mut query, arguments, "afterSequence", "afterSequence");
             push_number(&mut query, arguments, "limit", "limit");
+            push_number(&mut query, arguments, "waitSeconds", "waitSeconds");
             let board = api
                 .get(&format!("/api/plans/{plan_id}/board"), &query)
                 .await?;
@@ -91,6 +94,28 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
                 .await?,
             )
         }
+        "claim_next_task" => {
+            let plan_id = required(arguments, "planId")?;
+            let result = api
+                .send(
+                    Method::POST,
+                    &format!("/api/plans/{plan_id}/board/claim-next"),
+                    without(arguments, &["planId"]),
+                )
+                .await?;
+            if result.get("claim").is_none_or(Value::is_null) {
+                return Ok(text_result(
+                    "No ready task: every remaining task is done, blocked, claimed, or waiting on unfinished dependencies. Use read_board (waitSeconds) to wait for changes.".into(),
+                ));
+            }
+            json_result(result)
+        }
+        "list_active_runs" => {
+            let mut query = Vec::new();
+            push_string(&mut query, arguments, "spaceId", "spaceId");
+            let active = api.get("/api/board/active", &query).await?;
+            Ok(text_result(format_active_runs(&active)))
+        }
         _ => bail!("unknown coordination tool: {name}"),
     }
 }
@@ -109,7 +134,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "read_board",
             "Read persistent tasks, claims, agents, and journal changes",
             object(
-                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500}}),
+                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."}}),
                 &["planId"],
             ),
         ),
@@ -145,7 +170,53 @@ pub(crate) fn definitions() -> Vec<Value> {
                 &["planId", "runId", "throughSequence"],
             ),
         ),
+        tool(
+            "claim_next_task",
+            "Atomically claim the first ready task (lowest order, not done/blocked, dependencies finished, not leased). Returns the claim and task, or a 'no ready task' message",
+            object(
+                json!({"planId":{"type":"string"},"runId":{"type":"string"},"leaseSeconds":{"type":"integer","minimum":60,"maximum":3600},"spaceId":{"type":"string","description":"Only claim tasks for this space or with no space. Defaults to the server's default space; pass \"*\" for no filter"}}),
+                &["planId", "runId"],
+            ),
+        ),
+        tool(
+            "list_active_runs",
+            "List active agent runs across plans (optionally one space) with their live claims and unanswered question counts",
+            object(json!({"spaceId":{"type":"string"}}), &[]),
+        ),
     ]
+}
+
+fn format_active_runs(active: &Value) -> String {
+    let runs = array(active, "runs");
+    if runs.is_empty() {
+        return "No active agent runs.".into();
+    }
+    let mut lines = vec![format!("{} active agent run(s)", runs.len())];
+    for run in runs {
+        lines.push(format!(
+            "- {} ({}) on plan \"{}\" ({}){}; heartbeat {}; questions asked {}, awaiting answer {}",
+            string(run, "handle"),
+            string(run, "runId"),
+            string(run, "planTitle"),
+            string(run, "planId"),
+            run.get("spaceId")
+                .and_then(Value::as_str)
+                .map(|id| format!(", space {id}"))
+                .unwrap_or_default(),
+            string(run, "lastHeartbeatAt"),
+            scalar(run, "questionsAsked"),
+            scalar(run, "questionsAwaitingAnswer"),
+        ));
+        for claim in array(run, "claims") {
+            lines.push(format!(
+                "    holds {} ({}) until {}",
+                string(claim, "taskTitle"),
+                string(claim, "taskId"),
+                string(claim, "leaseExpiresAt")
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 fn format_board(board: &Value, run_id: Option<&str>) -> String {

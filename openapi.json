@@ -214,6 +214,39 @@
         }
       }
     },
+    "/api/board/active": {
+      "get": {
+        "tags": [
+          "crate::coordination::routes"
+        ],
+        "operationId": "active_runs",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveRunsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/capabilities": {
       "get": {
         "tags": [
@@ -1723,6 +1756,18 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "Only updates written by this agent label (`X-Fubbik-Agent`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1866,6 +1911,9 @@
             }
           },
           "404": {
+            "description": ""
+          },
+          "409": {
             "description": ""
           }
         }
@@ -3348,6 +3396,18 @@
             }
           },
           {
+            "name": "taskId",
+            "in": "query",
+            "description": "Scope to one task: its chunks first, limited to the task's space (else\nthe plan's space, else the plan's workspace's spaces).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "maxTokens",
             "in": "query",
             "required": false,
@@ -4018,6 +4078,18 @@
           {
             "name": "search",
             "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "branch",
+            "in": "query",
+            "description": "Only features bound to this git branch.",
             "required": false,
             "schema": {
               "type": [
@@ -5956,6 +6028,18 @@
           {
             "name": "spaceId",
             "in": "query",
+            "description": "Matches plans in this space or in a workspace containing it.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
             "required": false,
             "schema": {
               "type": [
@@ -7271,6 +7355,19 @@
               ],
               "format": "int64"
             }
+          },
+          {
+            "name": "waitSeconds",
+            "in": "query",
+            "description": "Long-poll: when nothing is new after `afterSequence`, block up to this\nmany seconds (max 50) until the board changes.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -7288,6 +7385,55 @@
             "description": ""
           },
           "404": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/plans/{planId}/board/claim-next": {
+      "post": {
+        "tags": [
+          "crate::coordination::routes"
+        ],
+        "operationId": "claim_next",
+        "parameters": [
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimNextBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimNextResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
             "description": ""
           }
         }
@@ -10978,6 +11124,99 @@
           }
         }
       },
+      "ActiveClaim": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "taskTitle",
+          "leaseExpiresAt"
+        ],
+        "properties": {
+          "leaseExpiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "taskTitle": {
+            "type": "string"
+          }
+        }
+      },
+      "ActiveRun": {
+        "type": "object",
+        "required": [
+          "runId",
+          "handle",
+          "planId",
+          "planTitle",
+          "lastHeartbeatAt",
+          "claims",
+          "questionsAsked",
+          "questionsAwaitingAnswer"
+        ],
+        "properties": {
+          "claims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActiveClaim"
+            }
+          },
+          "handle": {
+            "type": "string"
+          },
+          "lastHeartbeatAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "parentRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planId": {
+            "type": "string"
+          },
+          "planTitle": {
+            "type": "string"
+          },
+          "questionsAsked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`question` entries this run wrote that nobody has replied to yet."
+          },
+          "questionsAwaitingAnswer": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unanswered `question` entries addressed to this run."
+          },
+          "runId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ActiveRunsResponse": {
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActiveRun"
+            }
+          }
+        }
+      },
       "Activity": {
         "type": "object",
         "description": "`camelCase` serialisation matches every other wire type in this crate.",
@@ -11973,6 +12212,12 @@
             "type": "integer",
             "format": "int32"
           },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string"
           },
@@ -12481,6 +12726,7 @@
         "type": "object",
         "description": "Response body of `GET /api/chunks/{id}` — the *enriched* chunk detail,\nmatching Node's `getChunkDetail` return\n(`legacy/api/src/chunks/service.ts:128-186`) key for key.\n\nUntil this landed, Rust's `GET /api/chunks/{id}` returned the bare\n[`Chunk`] row, which is why the chunk detail page, the edit page and the\ngraph side panel were all still pinned to `legacyApi`.\n\nTwo keys look redundant and are: `allDeltas` and `deltas` always hold\nthe same list. Node builds the response as `{ ...result, ..., deltas:\nresult.allDeltas }`, and `result` already carries `allDeltas`, so both\nkeys ship. Reproduced rather than trimmed — a client reading either one\nmust keep working.",
         "required": [
+          "version",
           "chunk",
           "connections",
           "spaces",
@@ -12560,6 +12806,11 @@
             "items": {
               "$ref": "#/components/schemas/Tag"
             }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Current version number of the chunk (1 for a never-edited chunk, +1 per\nedit). Pass it back as `expectedVersion` on `PATCH /api/chunks/{id}`."
           }
         }
       },
@@ -12928,6 +13179,20 @@
           "createdAt"
         ],
         "properties": {
+          "agentLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent that performed the write which produced this snapshot (the\n`X-Fubbik-Agent` header), like `update_tag`. `None` for human/UI writes."
+          },
+          "agentRunId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Coordination run that performed that write (`X-Fubbik-Run`)."
+          },
           "alternatives": {
             "type": [
               "array",
@@ -13049,6 +13314,57 @@
           },
           "runId": {
             "type": "string"
+          }
+        }
+      },
+      "ClaimNextBody": {
+        "type": "object",
+        "required": [
+          "runId"
+        ],
+        "properties": {
+          "leaseSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only claim tasks for this space or with no space."
+          }
+        }
+      },
+      "ClaimNextResponse": {
+        "type": "object",
+        "description": "`claim` and `task` are both null when no task is ready.",
+        "properties": {
+          "claim": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaskClaim"
+              }
+            ]
+          },
+          "task": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanTask"
+              }
+            ]
           }
         }
       },
@@ -14261,6 +14577,19 @@
           "name"
         ],
         "properties": {
+          "boundSpaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bind the feature to `(boundSpaceId, branch)` — a branch overlay. Both\nmust be given together; at most one open (inactive/active) overlay\nexists per space and branch (409 otherwise)."
+          },
           "color": {
             "type": [
               "string",
@@ -14410,6 +14739,12 @@
           },
           "title": {
             "type": "string"
+          },
+          "workspaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -14859,6 +15194,12 @@
             ]
           },
           "metadata": {},
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "type": "string"
           }
@@ -14881,6 +15222,12 @@
             }
           },
           "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spaceId": {
             "type": [
               "string",
               "null"
@@ -15816,6 +16163,19 @@
           "updatedAt"
         ],
         "properties": {
+          "boundSpaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Git branch this feature is bound to (a *branch overlay*), with\n`bound_space_id`. Both are `None` for an ordinary feature."
+          },
           "color": {
             "type": [
               "string",
@@ -15923,6 +16283,18 @@
           "deltaCount"
         ],
         "properties": {
+          "boundSpaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "color": {
             "type": [
               "string",
@@ -17938,6 +18310,12 @@
           },
           "userId": {
             "type": "string"
+          },
+          "workspaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -18164,6 +18542,12 @@
           },
           "userId": {
             "type": "string"
+          },
+          "workspaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -18242,6 +18626,12 @@
           },
           "planId": {
             "type": "string"
+          },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "type": "string"
@@ -20582,6 +20972,19 @@
           "after": {
             "$ref": "#/components/schemas/UpdateState"
           },
+          "agentLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent that made the write (`X-Fubbik-Agent`), if it was attributed."
+          },
+          "agentRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "before": {
             "$ref": "#/components/schemas/UpdateState"
           },
@@ -20718,6 +21121,12 @@
           },
           "planId": {
             "type": "string"
+          },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "type": "string"
@@ -21151,6 +21560,14 @@
               "null"
             ]
           },
+          "expectedVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Optimistic concurrency: the chunk `version` (from `GET /api/chunks/{id}`)\nthe caller based this edit on. When set and the chunk has moved on, the\nPATCH is rejected with 409 and nothing is written. Omit to overwrite."
+          },
           "isEntryPoint": {
             "type": [
               "boolean",
@@ -21406,6 +21823,19 @@
         "type": "object",
         "description": "Body of `PATCH /features/{id}` (`legacy/api/src/features/routes.ts:\n83-90`). `description` and `color` are tri-state (`None` = untouched,\n`Some(None)` = clear, `Some(Some(v))` = set) because Node types both as\n`t.Optional(t.Union([t.String(), t.Null()]))`. `spaceIds` is stripped\noff before the row update and applied separately, matching\n`legacy/api/src/features/service.ts:112`.",
         "properties": {
+          "boundSpaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rebind to `(boundSpaceId, branch)`; both must be sent together. Send\nboth as `null` to unbind. Omit both to leave the binding alone."
+          },
           "color": {
             "type": [
               "string",
@@ -21521,6 +21951,12 @@
             ]
           },
           "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
             "type": [
               "string",
               "null"
@@ -21881,6 +22317,12 @@
             ]
           },
           "metadata": {},
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": [
               "string",

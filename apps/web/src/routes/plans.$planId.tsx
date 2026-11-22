@@ -40,7 +40,13 @@ function PlanDetailPage() {
     return (
         <PageContainer>
             <PlanDetailHeader
-                plan={{ id: plan.id, title: plan.title, status: plan.status as PlanStatusValue, updatedAt: plan.updatedAt }}
+                plan={{
+                    id: plan.id,
+                    title: plan.title,
+                    status: plan.status as PlanStatusValue,
+                    updatedAt: plan.updatedAt,
+                    workspaceId: plan.workspaceId
+                }}
                 taskCount={{ done: doneCount, total: tasks.length }}
                 onUpdate={refetch}
             />

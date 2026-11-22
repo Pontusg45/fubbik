@@ -3,9 +3,9 @@ use fubbik_db::repo::coordination;
 use sqlx::PgPool;
 
 use super::dto::{
-    AckRunBody, BoardCursor, BoardPlan, BoardQuery, BoardSnapshot, BoardTask, ClaimAction,
-    ClaimBody, ClaimResponse, CreateEntryBody, JoinRunBody, TransitionTaskBody,
-    TransitionTaskResponse,
+    AckRunBody, ActiveRunsResponse, BoardCursor, BoardPlan, BoardQuery, BoardSnapshot, BoardTask,
+    ClaimAction, ClaimBody, ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody,
+    JoinRunBody, MAX_WAIT_SECONDS, TransitionTaskBody, TransitionTaskResponse,
 };
 
 pub async fn join(
@@ -35,13 +35,20 @@ pub async fn board(
     plan_id: &str,
     query: BoardQuery,
 ) -> AppResult<BoardSnapshot> {
-    let board = coordination::read_board(
+    let wait = query.wait_seconds.unwrap_or(0);
+    if wait < 0 {
+        return Err(fubbik_core::error::AppError::Validation(
+            "waitSeconds cannot be negative".into(),
+        ));
+    }
+    let board = coordination::read_board_waiting(
         pool,
         user_id,
         plan_id,
         query.run_id.as_deref(),
         query.after_sequence.unwrap_or(0),
         query.limit.unwrap_or(100),
+        std::time::Duration::from_secs(wait.min(MAX_WAIT_SECONDS) as u64),
     )
     .await?;
     let tasks = board
@@ -54,6 +61,7 @@ pub async fn board(
             description: task.description,
             status: task.status,
             order: task.order,
+            space_id: task.space_id,
         })
         .collect();
     Ok(BoardSnapshot {
@@ -183,4 +191,41 @@ pub async fn ack(
         body.status.as_deref(),
     )
     .await
+}
+
+pub async fn claim_next(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    body: ClaimNextBody,
+) -> AppResult<ClaimNextResponse> {
+    let next = coordination::claim_next_task(
+        pool,
+        user_id,
+        plan_id,
+        &body.run_id,
+        body.lease_seconds.unwrap_or(600),
+        body.space_id.as_deref(),
+    )
+    .await?;
+    Ok(match next {
+        Some((claim, task)) => ClaimNextResponse {
+            claim: Some(claim),
+            task: Some(task),
+        },
+        None => ClaimNextResponse {
+            claim: None,
+            task: None,
+        },
+    })
+}
+
+pub async fn active_runs(
+    pool: &PgPool,
+    user_id: &str,
+    space_id: Option<&str>,
+) -> AppResult<ActiveRunsResponse> {
+    Ok(ActiveRunsResponse {
+        runs: coordination::list_active_runs(pool, user_id, space_id).await?,
+    })
 }

@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod behavior_matrix;
+pub mod board_events;
 pub mod chunk;
 pub mod chunk_group;
 pub mod chunk_meta;

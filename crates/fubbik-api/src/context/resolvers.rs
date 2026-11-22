@@ -134,6 +134,73 @@ pub async fn resolve_for_plan(
     Ok(ids)
 }
 
+/// Space ids a task's context is scoped to: the task's own space, else the
+/// plan's space, else every space of the plan's workspace. Empty means
+/// unscoped (no filtering).
+pub async fn effective_task_spaces(
+    pool: &PgPool,
+    user_id: &str,
+    plan: &plan::Plan,
+    task: &plan::PlanTask,
+) -> AppResult<Vec<String>> {
+    if let Some(space_id) = &task.space_id {
+        return Ok(vec![space_id.clone()]);
+    }
+    if let Some(space_id) = &plan.space_id {
+        return Ok(vec![space_id.clone()]);
+    }
+    if let Some(workspace_id) = &plan.workspace_id {
+        let spaces =
+            fubbik_db::repo::workspace::spaces_for_workspace(pool, user_id, workspace_id).await?;
+        return Ok(spaces.into_iter().map(|s| s.id).collect());
+    }
+    Ok(Vec::new())
+}
+
+/// Context for one plan task: the task's own chunks first, then the plan's
+/// chunks ([`resolve_for_plan`]). When the task resolves to a space scope
+/// (see [`effective_task_spaces`]), chunks that live only in other spaces are
+/// dropped; chunks in no space (global) are always kept.
+pub async fn resolve_for_task(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+) -> AppResult<Vec<String>> {
+    let plan = plan::find_by_id(pool, user_id, plan_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Plan".into()))?;
+    let task = plan::find_task_by_id(pool, user_id, plan_id, task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("PlanTask".into()))?;
+
+    let mut ids: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for tc in plan::list_task_chunks_with_titles(pool, user_id, plan_id, task_id).await? {
+        push_unique(tc.chunk_id, &mut ids, &mut seen);
+    }
+    for id in resolve_for_plan(pool, user_id, plan_id).await? {
+        push_unique(id, &mut ids, &mut seen);
+    }
+
+    let spaces = effective_task_spaces(pool, user_id, &plan, &task).await?;
+    if spaces.is_empty() || ids.is_empty() {
+        return Ok(ids);
+    }
+    let allowed: Vec<String> = sqlx::query_scalar(
+        "SELECT c.id FROM chunk c WHERE c.id = ANY($1) AND (\
+           NOT EXISTS (SELECT 1 FROM chunk_space cs WHERE cs.chunk_id = c.id) \
+           OR EXISTS (SELECT 1 FROM chunk_space cs WHERE cs.chunk_id = c.id AND cs.space_id = ANY($2)))",
+    )
+    .bind(&ids)
+    .bind(&spaces)
+    .fetch_all(pool)
+    .await?;
+    let allowed: HashSet<String> = allowed.into_iter().collect();
+    ids.retain(|id| allowed.contains(id));
+    Ok(ids)
+}
+
 // ---------------------------------------------------------------------------
 // resolve_for_concept
 // ---------------------------------------------------------------------------

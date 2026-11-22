@@ -349,6 +349,7 @@ async fn claude_md_includes_active_plans_and_requirements(pool: sqlx::PgPool) {
         None,
         serde_json::json!([]),
         None,
+        None,
     )
     .await
     .unwrap()
@@ -364,6 +365,7 @@ async fn claude_md_includes_active_plans_and_requirements(pool: sqlx::PgPool) {
         "Write the tests",
         None,
         serde_json::json!([]),
+        None,
         None,
     )
     .await

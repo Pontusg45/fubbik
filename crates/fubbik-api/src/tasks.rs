@@ -73,11 +73,13 @@ pub async fn create_task(
             title: body.title.clone(),
             description: body.description,
             space_id: body.space_id,
+            workspace_id: None,
             requirement_ids: None,
             tasks: Some(vec![CreateTaskInput {
                 title: body.title,
                 description: None,
                 acceptance_criteria: None,
+                space_id: None,
             }]),
             metadata: Some(serde_json::json!({ "taskQueue": true, "priority": priority })),
         },
@@ -185,6 +187,7 @@ async fn set_plan_status(
             description: None,
             status: Some(status.into()),
             space_id: None,
+            workspace_id: None,
             metadata: None,
         },
     )
@@ -198,6 +201,7 @@ fn task_status(status: &str) -> UpdateTaskBody {
         acceptance_criteria: None,
         status: Some(status.into()),
         metadata: None,
+        space_id: None,
     }
 }
 

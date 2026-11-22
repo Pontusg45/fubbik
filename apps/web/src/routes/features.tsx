@@ -41,6 +41,7 @@ interface Feature {
     priority: number;
     status: string;
     color: string | null;
+    branch?: string | null;
     deltaCount: number;
     createdAt: string;
     updatedAt: string;
@@ -429,6 +430,11 @@ function FeatureCard({ feature, isActive, onActivate, onDeactivate, onMerge, onA
                     <Badge variant="outline" size="sm">
                         priority {feature.priority}
                     </Badge>
+                    {feature.branch && (
+                        <Badge variant="outline" size="sm" title="Branch overlay: read and written by requests on this git branch">
+                            branch {feature.branch}
+                        </Badge>
+                    )}
                     {isActive && (
                         <Badge variant="info" size="sm">
                             <Zap className="size-3" />

@@ -64,10 +64,17 @@ async fn run_command(client: &Client, command: PlanCommand, mode: OutputMode) ->
             title,
             description,
             space,
+            workspace,
         } => {
             let space = client.resolve_space(space.as_deref()).await?;
             let plan = client
-                .create_plan(&title, description.as_deref(), space.as_deref(), &[])
+                .create_plan(
+                    &title,
+                    description.as_deref(),
+                    space.as_deref(),
+                    workspace.as_deref(),
+                    &[],
+                )
                 .await?;
             output::render(
                 mode,
@@ -98,9 +105,11 @@ async fn run_command(client: &Client, command: PlanCommand, mode: OutputMode) ->
             plan_id,
             title,
             description,
+            space,
         } => {
+            let space = client.resolve_space(space.as_deref()).await?;
             let task = client
-                .create_plan_task(&plan_id, &title, description.as_deref())
+                .create_plan_task(&plan_id, &title, description.as_deref(), space.as_deref())
                 .await?;
             output::render(
                 mode,

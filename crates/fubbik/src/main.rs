@@ -32,7 +32,21 @@ enum Commands {
         host: std::net::IpAddr,
     },
     /// Run the MCP server over stdio
-    Mcp,
+    Mcp {
+        /// Default space for tools that take `spaceId`: a space id, or `auto`
+        /// to detect it once at startup from the working directory (git
+        /// remote + path, like `fubbik space current`). A tool call can pass
+        /// `spaceId: "*"` to search all spaces.
+        #[arg(long, env = "FUBBIK_SPACE")]
+        space: Option<String>,
+        /// Agent label sent as `X-Fubbik-Agent`, recorded on chunk versions
+        #[arg(long, env = "FUBBIK_AGENT")]
+        agent: Option<String>,
+        /// Git branch sent as `X-Fubbik-Branch` (default: detected from the
+        /// working directory). Only matters for branch-bound overlays.
+        #[arg(long, env = "FUBBIK_BRANCH")]
+        branch: Option<String>,
+    },
     /// List the MCP server's available tools
     McpTools,
     /// Print the OpenAPI document to stdout
@@ -187,13 +201,25 @@ async fn main() -> anyhow::Result<()> {
                 fubbik_api::server::serve(options, listener, shutdown_signal()).await?;
                 Ok(())
             }
-            Commands::Mcp => {
+            Commands::Mcp {
+                space,
+                agent,
+                branch,
+            } => {
                 let base = explicit_url
                     .or_else(|| std::env::var("FUBBIK_SERVER_URL").ok())
                     .map(Ok)
                     .unwrap_or_else(|| fubbik_cli::config::resolve_base_url(None))
                     .unwrap_or_else(|_| "http://localhost:3000".into());
-                fubbik_mcp::run(&base).await
+                fubbik_mcp::run(
+                    &base,
+                    fubbik_mcp::ServerOptions {
+                        space,
+                        agent,
+                        branch,
+                    },
+                )
+                .await
             }
             Commands::McpTools => {
                 let tools = fubbik_mcp::tools();

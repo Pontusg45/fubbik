@@ -47,6 +47,20 @@ pub async fn enrich_chunks(
     ids: &[String],
     overlays: bool,
 ) -> AppResult<Vec<ChunkWithMetadata>> {
+    enrich_chunks_on_branch(pool, user_id, ids, overlays, None).await
+}
+
+/// [`enrich_chunks`] for a request carrying `X-Fubbik-Branch`: deltas of an
+/// open feature explicitly bound to `(space, branch)` are applied after the
+/// user's globally active features (so they win), for chunks that belong to
+/// the bound space. Ignored when `overlays` is off.
+pub async fn enrich_chunks_on_branch(
+    pool: &PgPool,
+    user_id: &str,
+    ids: &[String],
+    overlays: bool,
+    branch: Option<&str>,
+) -> AppResult<Vec<ChunkWithMetadata>> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -144,7 +158,7 @@ pub async fn enrich_chunks(
     if !overlays {
         return Ok(out);
     }
-    resolve_feature_overlays(pool, user_id, out).await
+    resolve_feature_overlays(pool, user_id, out, branch).await
 }
 
 /// Ports `resolveFeatureOverlays` (`resolvers.ts:92-133`): applies active
@@ -160,6 +174,7 @@ async fn resolve_feature_overlays(
     pool: &PgPool,
     user_id: &str,
     chunks: Vec<ChunkWithMetadata>,
+    branch: Option<&str>,
 ) -> AppResult<Vec<ChunkWithMetadata>> {
     if chunks.is_empty() {
         return Ok(chunks);
@@ -170,14 +185,26 @@ async fn resolve_feature_overlays(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    if active.is_empty() {
-        return Ok(chunks);
-    }
-
     let chunk_ids = chunks
         .iter()
         .map(|meta| meta.chunk.id.clone())
         .collect::<Vec<_>>();
+    // Branch-bound overlay deltas, per chunk, priority ascending; applied
+    // after (so over) the globally active features.
+    let mut branch_by_chunk: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    if let Some(branch) = branch {
+        for (chunk_id, delta) in
+            feature::branch_deltas_for_chunks(pool, &chunk_ids, user_id, branch)
+                .await
+                .unwrap_or_default()
+        {
+            branch_by_chunk.entry(chunk_id).or_default().push(delta);
+        }
+    }
+    if active.is_empty() && branch_by_chunk.is_empty() {
+        return Ok(chunks);
+    }
+
     let mut deltas_by_chunk = HashMap::new();
     for delta in feature::deltas_for_chunks(pool, &chunk_ids, user_id)
         .await
@@ -205,6 +232,14 @@ async fn resolve_feature_overlays(
                 continue;
             }
             if let serde_json::Value::Object(map) = &d.delta.0 {
+                for (k, v) in map {
+                    overlay.insert(k.clone(), v.clone());
+                }
+            }
+        }
+
+        for delta in branch_by_chunk.remove(&meta.chunk.id).unwrap_or_default() {
+            if let serde_json::Value::Object(map) = &delta {
                 for (k, v) in map {
                     overlay.insert(k.clone(), v.clone());
                 }

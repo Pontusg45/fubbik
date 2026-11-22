@@ -7,6 +7,7 @@ use fubbik_core::error::{AppError, AppResult};
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
 
+use crate::repo::board_events;
 use crate::repo::plan::PlanTask;
 use crate::timestamp::UtcTimestamp;
 
@@ -107,6 +108,7 @@ pub struct BoardTask {
     pub description: Option<String>,
     pub status: String,
     pub order: i32,
+    pub space_id: Option<String>,
     pub depends_on: Vec<String>,
 }
 
@@ -188,7 +190,7 @@ pub async fn read_board(
         None => None,
     };
     let tasks = sqlx::query_as::<_, BoardTask>(
-        r#"SELECT t.id, t.title, t.description, t.status, t."order",
+        r#"SELECT t.id, t.title, t.description, t.status, t."order", t.space_id,
                   COALESCE(
                     array_agg(d.depends_on_task_id ORDER BY d.created_at, d.id)
                       FILTER (WHERE d.depends_on_task_id IS NOT NULL),
@@ -197,7 +199,7 @@ pub async fn read_board(
            FROM plan_task t
            LEFT JOIN plan_task_dependency d ON d.task_id = t.id
            WHERE t.plan_id = $1
-           GROUP BY t.id, t.title, t.description, t.status, t."order"
+           GROUP BY t.id, t.title, t.description, t.status, t."order", t.space_id
            ORDER BY t."order" ASC, t.id ASC"#,
     )
     .bind(plan_id)
@@ -306,7 +308,7 @@ pub async fn join_run(
                     "externalKey already belongs to a different agent identity".into(),
                 ));
             }
-            return Ok(existing);
+            return revive_run(pool, existing).await;
         }
     }
 
@@ -344,7 +346,36 @@ pub async fn join_run(
             "externalKey already belongs to a different agent identity".into(),
         ));
     }
-    Ok(existing)
+    revive_run(pool, existing).await
+}
+
+/// A reconnecting agent counts as a heartbeat, and flips a run the reaper
+/// marked `abandoned` back to `active`. `finished` runs stay finished.
+async fn revive_run(pool: &PgPool, run: AgentRun) -> AppResult<AgentRun> {
+    let sql = format!(
+        "UPDATE agent_run SET last_heartbeat_at = now(), updated_at = now(), status = CASE WHEN status = 'abandoned' THEN 'active' ELSE status END WHERE id = $1 RETURNING {RUN_COLUMNS}"
+    );
+    let revived = sqlx::query_as::<_, AgentRun>(&sql)
+        .bind(&run.id)
+        .fetch_one(pool)
+        .await?;
+    if run.status == "abandoned" {
+        board_events::notify(pool, &run.plan_id).await;
+    }
+    Ok(revived)
+}
+
+/// Records that `run_id` is alive (claim, renew, entry writes).
+async fn touch_run(pool: &PgPool, plan_id: &str, run_id: &str) {
+    let _ = sqlx::query(
+        "UPDATE agent_run SET last_heartbeat_at = now(),
+             status = CASE WHEN status = 'abandoned' THEN 'active' ELSE status END
+         WHERE id = $1 AND plan_id = $2",
+    )
+    .bind(run_id)
+    .bind(plan_id)
+    .execute(pool)
+    .await;
 }
 
 pub async fn list_runs(pool: &PgPool, user_id: &str, plan_id: &str) -> AppResult<Vec<AgentRun>> {
@@ -428,7 +459,11 @@ pub async fn append_entry(
         .fetch_one(pool)
         .await
     {
-        Ok(row) => Ok(row),
+        Ok(row) => {
+            touch_run(pool, plan_id, &input.author_run_id).await;
+            board_events::notify(pool, plan_id).await;
+            Ok(row)
+        }
         Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
             Err(AppError::NotFound("Coordination entry reference".into()))
         }
@@ -555,6 +590,10 @@ pub async fn claim_task(
            JOIN agent_run r ON r.id = $4 AND r.plan_id = t.plan_id
            JOIN plan p ON p.id = t.plan_id AND p.user_id = $1
            WHERE t.id = $3 AND t.plan_id = $2
+             AND t.status NOT IN ('done', 'skipped')
+             AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
+                             JOIN plan_task dt ON dt.id = d.depends_on_task_id
+                             WHERE d.task_id = t.id AND dt.status NOT IN ('done', 'skipped'))
            ON CONFLICT (task_id) DO UPDATE SET
              agent_run_id = EXCLUDED.agent_run_id,
              claimed_at = CASE WHEN plan_task_claim.agent_run_id = EXCLUDED.agent_run_id THEN plan_task_claim.claimed_at ELSE now() END,
@@ -572,21 +611,38 @@ pub async fn claim_task(
     .fetch_optional(pool)
     .await?;
     if let Some(claim) = row {
+        touch_run(pool, plan_id, run_id).await;
+        board_events::notify(pool, plan_id).await;
         return Ok(claim);
     }
     if find_run(pool, user_id, plan_id, run_id).await?.is_none() {
         return Err(AppError::NotFound("Agent run".into()));
     }
-    let task_exists: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM plan_task t JOIN plan p ON p.id=t.plan_id AND p.user_id=$1 WHERE t.id=$2 AND t.plan_id=$3",
+    let task_status: Option<String> = sqlx::query_scalar(
+        "SELECT t.status FROM plan_task t JOIN plan p ON p.id=t.plan_id AND p.user_id=$1 WHERE t.id=$2 AND t.plan_id=$3",
     )
     .bind(user_id)
     .bind(task_id)
     .bind(plan_id)
     .fetch_optional(pool)
     .await?;
-    if task_exists.is_none() {
+    let Some(task_status) = task_status else {
         return Err(AppError::NotFound("Plan task".into()));
+    };
+    if matches!(task_status.as_str(), "done" | "skipped") {
+        return Err(AppError::Conflict(format!("task is {task_status}")));
+    }
+    let unfinished: Vec<String> = sqlx::query_scalar(
+        "SELECT d.depends_on_task_id FROM plan_task_dependency d JOIN plan_task dt ON dt.id = d.depends_on_task_id WHERE d.task_id = $1 AND dt.status NOT IN ('done', 'skipped') ORDER BY d.created_at, d.id",
+    )
+    .bind(task_id)
+    .fetch_all(pool)
+    .await?;
+    if !unfinished.is_empty() {
+        return Err(AppError::Conflict(format!(
+            "task depends on unfinished tasks: {}",
+            unfinished.join(", ")
+        )));
     }
     let held = sqlx::query_as::<_, TaskClaim>(
         "SELECT task_id, plan_id, agent_run_id, claimed_at, lease_expires_at, updated_at, lease_expires_at <= now() AS expired FROM plan_task_claim WHERE task_id=$1 AND plan_id=$2",
@@ -633,6 +689,7 @@ pub async fn release_task(
     .fetch_optional(pool)
     .await?;
     if result.is_some() {
+        board_events::notify(pool, plan_id).await;
         return Ok(());
     }
     let held: Option<String> = sqlx::query_scalar(
@@ -673,7 +730,7 @@ pub async fn renew_task(
     {
         return Err(AppError::NotFound("Plan task".into()));
     }
-    sqlx::query_as::<_, TaskClaim>(
+    let claim = sqlx::query_as::<_, TaskClaim>(
         r#"UPDATE plan_task_claim c SET lease_expires_at=now()+make_interval(secs => $5), updated_at=now()
            FROM agent_run r, plan p
            WHERE c.task_id=$3 AND c.plan_id=$2 AND c.agent_run_id=$4
@@ -690,7 +747,9 @@ pub async fn renew_task(
     .await?
     .ok_or_else(|| {
         AppError::Conflict("agent run does not hold an active claim for this task".into())
-    })
+    })?;
+    touch_run(pool, plan_id, run_id).await;
+    Ok(claim)
 }
 
 async fn load_entry_in_tx(
@@ -833,6 +892,12 @@ pub async fn transition_claimed_task(
             .execute(&mut *tx)
             .await?;
     }
+    sqlx::query("UPDATE agent_run SET last_heartbeat_at = now() WHERE id = $1 AND plan_id = $2")
+        .bind(run_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    board_events::notify_in_tx(&mut tx, plan_id).await?;
     let task = find_task_in_tx(&mut tx, user_id, plan_id, task_id)
         .await?
         .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
@@ -847,7 +912,7 @@ async fn find_task_in_tx(
     task_id: &str,
 ) -> AppResult<Option<PlanTask>> {
     Ok(sqlx::query_as::<_, PlanTask>(
-        r#"SELECT id, plan_id, title, description, acceptance_criteria, status, "order", created_at, updated_at, metadata
+        r#"SELECT id, plan_id, title, description, acceptance_criteria, status, "order", space_id, created_at, updated_at, metadata
            FROM plan_task WHERE id=$1 AND plan_id=$2 AND EXISTS (SELECT 1 FROM plan p WHERE p.id=$2 AND p.user_id=$3)"#,
     )
     .bind(task_id)
@@ -855,4 +920,294 @@ async fn find_task_in_tx(
     .bind(user_id)
     .fetch_optional(&mut **tx)
     .await?)
+}
+
+/// Like [`read_board`], but when the caller has nothing new it blocks (up to
+/// `wait`) until the board changes: a journal entry, a claim change, a task
+/// transition, or a run status change. Returns the fresh snapshot on a wake-up
+/// and the current one on timeout.
+pub async fn read_board_waiting(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    run_id: Option<&str>,
+    after_sequence: i64,
+    limit: i64,
+    wait: std::time::Duration,
+) -> AppResult<BoardSnapshot> {
+    // Reading the board with a run id counts as a heartbeat (and revives an
+    // abandoned run), so a run that only polls is not reaped.
+    if let Some(run_id) = run_id {
+        own_plan(pool, user_id, plan_id).await?;
+        touch_run(pool, plan_id, run_id).await;
+    }
+    if wait.is_zero() {
+        return read_board(pool, user_id, plan_id, run_id, after_sequence, limit).await;
+    }
+    own_plan(pool, user_id, plan_id).await?;
+    // Subscribe before reading so a change landing between the two is seen.
+    let mut subscription = board_events::subscribe(pool);
+    let snapshot = read_board(pool, user_id, plan_id, run_id, after_sequence, limit).await?;
+    if !snapshot.entries.is_empty() {
+        return Ok(snapshot);
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    if !subscription.wait(plan_id, deadline).await {
+        return Ok(snapshot);
+    }
+    read_board(pool, user_id, plan_id, run_id, after_sequence, limit).await
+}
+
+/// Atomically claims the lowest-`order` ready task for `run_id`: not done,
+/// skipped or blocked, all dependencies finished, and not held by a live
+/// lease. Concurrent callers skip rows another caller is claiming
+/// (`FOR UPDATE SKIP LOCKED`), so each gets a different task. `None` when no
+/// task is ready. With `space_id`, only tasks for that space or with no space
+/// are considered.
+pub async fn claim_next_task(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    run_id: &str,
+    lease_seconds: i64,
+    space_id: Option<&str>,
+) -> AppResult<Option<(TaskClaim, PlanTask)>> {
+    if !(60..=3600).contains(&lease_seconds) {
+        return Err(AppError::Validation(
+            "leaseSeconds must be between 60 and 3600".into(),
+        ));
+    }
+    own_plan(pool, user_id, plan_id).await?;
+    if find_run(pool, user_id, plan_id, run_id).await?.is_none() {
+        return Err(AppError::NotFound("Agent run".into()));
+    }
+    let mut tx = pool.begin().await?;
+    let mut attempts = 0;
+    let (task_id, claim) = loop {
+        let candidate: Option<String> = sqlx::query_scalar(
+            r#"SELECT t.id FROM plan_task t
+               LEFT JOIN plan_task_claim c ON c.task_id = t.id
+               WHERE t.plan_id = $1
+                 AND t.status NOT IN ('done', 'skipped', 'blocked')
+                 AND ($2::text IS NULL OR t.space_id IS NULL OR t.space_id = $2)
+                 AND (c.task_id IS NULL OR c.lease_expires_at <= now())
+                 AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
+                                 JOIN plan_task dt ON dt.id = d.depends_on_task_id
+                                 WHERE d.task_id = t.id AND dt.status NOT IN ('done', 'skipped'))
+               ORDER BY t."order" ASC, t.id ASC
+               LIMIT 1
+               FOR UPDATE OF t SKIP LOCKED"#,
+        )
+        .bind(plan_id)
+        .bind(space_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(task_id) = candidate else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let upserted = sqlx::query_as::<_, TaskClaim>(
+            r#"INSERT INTO plan_task_claim (task_id, plan_id, agent_run_id, lease_expires_at)
+               VALUES ($1, $2, $3, now() + make_interval(secs => $4))
+               ON CONFLICT (task_id) DO UPDATE SET
+                 agent_run_id = EXCLUDED.agent_run_id,
+                 claimed_at = now(),
+                 lease_expires_at = EXCLUDED.lease_expires_at,
+                 updated_at = now()
+               WHERE plan_task_claim.lease_expires_at <= now()
+               RETURNING task_id, plan_id, agent_run_id, claimed_at, lease_expires_at, updated_at, false AS expired"#,
+        )
+        .bind(&task_id)
+        .bind(plan_id)
+        .bind(run_id)
+        .bind(lease_seconds as f64)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(claim) = upserted {
+            break (task_id, claim);
+        }
+        // The unclaimed check ran on a snapshot that predates a claim another
+        // caller committed before we locked the row. READ COMMITTED gives the
+        // next statement a fresh snapshot, so re-select instead of failing.
+        attempts += 1;
+        if attempts >= 5 {
+            return Err(AppError::Conflict(
+                "task claim changed; retry the request".into(),
+            ));
+        }
+    };
+    sqlx::query("UPDATE agent_run SET last_heartbeat_at = now() WHERE id = $1 AND plan_id = $2")
+        .bind(run_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    board_events::notify_in_tx(&mut tx, plan_id).await?;
+    let task = find_task_in_tx(&mut tx, user_id, plan_id, &task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+    tx.commit().await?;
+    Ok(Some((claim, task)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReapedRun {
+    pub run_id: String,
+    pub plan_id: String,
+    pub handle: String,
+}
+
+/// Marks `active` runs whose last heartbeat is older than `stale_after` and
+/// that hold no live claim as `abandoned`, drops their expired claims, and
+/// writes a `system` journal entry per run. Returns the runs it changed.
+pub async fn reap_stale_runs(
+    pool: &PgPool,
+    stale_after: std::time::Duration,
+) -> AppResult<Vec<ReapedRun>> {
+    let mut tx = pool.begin().await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        r#"UPDATE agent_run r SET status = 'abandoned', updated_at = now()
+           WHERE r.status = 'active'
+             AND r.last_heartbeat_at < now() - make_interval(secs => $1)
+             AND NOT EXISTS (SELECT 1 FROM plan_task_claim c
+                             WHERE c.agent_run_id = r.id AND c.lease_expires_at > now())
+           RETURNING r.id, r.plan_id, r.handle"#,
+    )
+    .bind(stale_after.as_secs_f64())
+    .fetch_all(&mut *tx)
+    .await?;
+    let mins = (stale_after.as_secs() / 60).max(1);
+    let mut reaped = Vec::with_capacity(rows.len());
+    for (run_id, plan_id, handle) in rows {
+        sqlx::query(
+            "DELETE FROM plan_task_claim WHERE agent_run_id = $1 AND lease_expires_at <= now()",
+        )
+        .bind(&run_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO coordination_entry (id, plan_id, author_run_id, kind, body, metadata, client_mutation_id) VALUES ($1, $2, $3, 'system', $4, $5, $6)",
+        )
+        .bind(crate::new_id())
+        .bind(&plan_id)
+        .bind(&run_id)
+        .bind(format!(
+            "Run {handle} went silent (no heartbeat for {mins} min); marked abandoned and claims released"
+        ))
+        .bind(Json(serde_json::json!({ "operation": "reap_stale_run", "runId": run_id })))
+        .bind(format!("reaper-{}", crate::new_id()))
+        .execute(&mut *tx)
+        .await?;
+        board_events::notify_in_tx(&mut tx, &plan_id).await?;
+        reaped.push(ReapedRun {
+            run_id,
+            plan_id,
+            handle,
+        });
+    }
+    tx.commit().await?;
+    Ok(reaped)
+}
+
+#[derive(Debug, Clone, serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveClaim {
+    pub task_id: String,
+    pub task_title: String,
+    #[schema(value_type = chrono::NaiveDateTime)]
+    pub lease_expires_at: UtcTimestamp,
+}
+
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRun {
+    pub run_id: String,
+    pub handle: String,
+    pub parent_run_id: Option<String>,
+    pub plan_id: String,
+    pub plan_title: String,
+    pub space_id: Option<String>,
+    #[schema(value_type = chrono::NaiveDateTime)]
+    pub last_heartbeat_at: UtcTimestamp,
+    pub claims: Vec<ActiveClaim>,
+    /// `question` entries this run wrote that nobody has replied to yet.
+    pub questions_asked: i64,
+    /// Unanswered `question` entries addressed to this run.
+    pub questions_awaiting_answer: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct ActiveRunRow {
+    run_id: String,
+    handle: String,
+    parent_run_id: Option<String>,
+    plan_id: String,
+    plan_title: String,
+    space_id: Option<String>,
+    last_heartbeat_at: UtcTimestamp,
+    questions_asked: i64,
+    questions_awaiting_answer: i64,
+}
+
+/// Active runs across all of the user's plans (optionally one space), with
+/// their live claims and unanswered-question counts.
+pub async fn list_active_runs(
+    pool: &PgPool,
+    user_id: &str,
+    space_id: Option<&str>,
+) -> AppResult<Vec<ActiveRun>> {
+    let rows = sqlx::query_as::<_, ActiveRunRow>(
+        r#"SELECT r.id AS run_id, r.handle, r.parent_run_id, r.plan_id, p.title AS plan_title,
+                  p.space_id, r.last_heartbeat_at AS "last_heartbeat_at",
+                  (SELECT count(*) FROM coordination_entry q
+                    WHERE q.author_run_id = r.id AND q.kind = 'question'
+                      AND NOT EXISTS (SELECT 1 FROM coordination_entry a WHERE a.reply_to_id = q.id)) AS questions_asked,
+                  (SELECT count(*) FROM coordination_entry q
+                    WHERE q.recipient_run_id = r.id AND q.kind = 'question'
+                      AND NOT EXISTS (SELECT 1 FROM coordination_entry a WHERE a.reply_to_id = q.id)) AS questions_awaiting_answer
+           FROM agent_run r
+           JOIN plan p ON p.id = r.plan_id
+           WHERE r.status = 'active' AND p.user_id = $1
+             AND ($2::text IS NULL OR p.space_id = $2)
+           ORDER BY r.last_heartbeat_at DESC, r.id ASC"#,
+    )
+    .bind(user_id)
+    .bind(space_id)
+    .fetch_all(pool)
+    .await?;
+    let run_ids: Vec<String> = rows.iter().map(|row| row.run_id.clone()).collect();
+    let claims: Vec<(String, String, String, UtcTimestamp)> = sqlx::query_as(
+        r#"SELECT c.agent_run_id, c.task_id, t.title, c.lease_expires_at
+           FROM plan_task_claim c JOIN plan_task t ON t.id = c.task_id
+           WHERE c.agent_run_id = ANY($1) AND c.lease_expires_at > now()
+           ORDER BY c.claimed_at ASC, c.task_id ASC"#,
+    )
+    .bind(&run_ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let claims = claims
+                .iter()
+                .filter(|(run, ..)| *run == row.run_id)
+                .map(|(_, task_id, title, lease)| ActiveClaim {
+                    task_id: task_id.clone(),
+                    task_title: title.clone(),
+                    lease_expires_at: *lease,
+                })
+                .collect();
+            ActiveRun {
+                run_id: row.run_id,
+                handle: row.handle,
+                parent_run_id: row.parent_run_id,
+                plan_id: row.plan_id,
+                plan_title: row.plan_title,
+                space_id: row.space_id,
+                last_heartbeat_at: row.last_heartbeat_at,
+                claims,
+                questions_asked: row.questions_asked,
+                questions_awaiting_answer: row.questions_awaiting_answer,
+            }
+        })
+        .collect())
 }

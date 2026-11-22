@@ -13,6 +13,11 @@ Agent material for this repo: skills, slash commands and MCP config.
 - `agents/skills/` holds generic, shippable skills that make sense in any fork.
 - `agents/project/` holds material specific to this repository (for example `agents/project/skills/fubbik-dev`). A fork replaces it with its own.
 
+## Skills in `agents/skills/`
+
+- `build-knowledge-system`: build a full knowledge base from a codebase.
+- `fubbik-board`: the Plan board protocol for root and worker agents (join, `claim_next_task`, `waitSeconds` long-poll, handoffs, `ack_board`). The general `fubbik` skill is installed globally, not in this repo; point it at `fubbik-board` for multi-agent work.
+
 ## Adding a skill
 
 1. Create `agents/skills/<name>/SKILL.md` (generic) or `agents/project/skills/<name>/SKILL.md` (project-specific), with `name` and `description` frontmatter.

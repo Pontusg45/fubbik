@@ -25,6 +25,7 @@ impl Client {
         title: &str,
         description: Option<&str>,
         space_id: Option<&str>,
+        workspace_id: Option<&str>,
         tasks: &[&str],
     ) -> Result<Plan> {
         let tasks: Vec<_> = tasks
@@ -38,6 +39,7 @@ impl Client {
                 "title": title,
                 "description": description,
                 "spaceId": space_id,
+                "workspaceId": workspace_id,
                 "tasks": tasks,
             }),
         )
@@ -58,11 +60,16 @@ impl Client {
         plan_id: &str,
         title: &str,
         description: Option<&str>,
+        space_id: Option<&str>,
     ) -> Result<PlanTask> {
+        let mut body = serde_json::json!({ "title": title, "description": description });
+        if let Some(space_id) = space_id {
+            body["spaceId"] = space_id.into();
+        }
         self.send_json(
             reqwest::Method::POST,
             &format!("/api/plans/{plan_id}/tasks"),
-            serde_json::json!({ "title": title, "description": description }),
+            body,
         )
         .await
     }

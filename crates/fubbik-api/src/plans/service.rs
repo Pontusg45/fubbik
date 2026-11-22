@@ -100,6 +100,7 @@ pub async fn get_detail(pool: &PgPool, user_id: &str, id: &str) -> AppResult<Pla
             acceptance_criteria: normalize_acceptance_criteria(&t.acceptance_criteria.0),
             status: t.status,
             order: t.order,
+            space_id: t.space_id,
             created_at: t.created_at,
             updated_at: t.updated_at,
             metadata: t.metadata.0,
@@ -116,6 +117,30 @@ pub async fn get_detail(pool: &PgPool, user_id: &str, id: &str) -> AppResult<Pla
     })
 }
 
+/// 404s unless `workspace_id` names one of the caller's workspaces.
+async fn check_workspace(
+    pool: &PgPool,
+    user_id: &str,
+    workspace_id: Option<&str>,
+) -> AppResult<()> {
+    if let Some(id) = workspace_id {
+        fubbik_db::repo::workspace::find_by_id(pool, user_id, id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Workspace".into()))?;
+    }
+    Ok(())
+}
+
+/// 404s unless `space_id` names one of the caller's spaces.
+async fn check_space(pool: &PgPool, user_id: &str, space_id: Option<&str>) -> AppResult<()> {
+    if let Some(id) = space_id {
+        fubbik_db::repo::space::find_by_id(pool, user_id, id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Space".into()))?;
+    }
+    Ok(())
+}
+
 /// Mirrors Node's `createPlan` (`legacy/api/src/plans/service.ts:124-157`):
 /// rejects a whitespace-only title (trimmed before both the check and the
 /// insert, same as `workspaces::service::create`), then optionally links
@@ -129,6 +154,13 @@ pub async fn create(pool: &PgPool, user_id: &str, body: CreatePlanBody) -> AppRe
         return Err(AppError::Validation("Title is required".into()));
     }
 
+    check_workspace(pool, user_id, body.workspace_id.as_deref()).await?;
+    if let Some(tasks) = &body.tasks {
+        for t in tasks {
+            check_space(pool, user_id, t.space_id.as_deref()).await?;
+        }
+    }
+
     let mut tx = pool.begin().await?;
     let mut created = plan::create(
         &mut *tx,
@@ -139,7 +171,7 @@ pub async fn create(pool: &PgPool, user_id: &str, body: CreatePlanBody) -> AppRe
     )
     .await?;
 
-    if let Some(metadata) = body.metadata {
+    if body.metadata.is_some() || body.workspace_id.is_some() {
         created = plan::apply_patch(
             &mut *tx,
             user_id,
@@ -148,7 +180,8 @@ pub async fn create(pool: &PgPool, user_id: &str, body: CreatePlanBody) -> AppRe
             None,
             None,
             None,
-            Some(metadata),
+            body.workspace_id.as_deref().map(Some),
+            body.metadata,
             CompletedAtPatch::Unchanged,
         )
         .await?
@@ -173,6 +206,7 @@ pub async fn create(pool: &PgPool, user_id: &str, body: CreatePlanBody) -> AppRe
                 t.description.as_deref(),
                 criteria,
                 None,
+                t.space_id.as_deref(),
             )
             .await?;
         }
@@ -220,6 +254,8 @@ pub async fn update(
 
     let description = body.description.as_ref().map(|d| d.as_deref());
     let space_id = body.space_id.as_ref().map(|s| s.as_deref());
+    let workspace_id = body.workspace_id.as_ref().map(|s| s.as_deref());
+    check_workspace(pool, user_id, workspace_id.flatten()).await?;
     // Captured before `apply_patch` moves `body.metadata` out — Node reads
     // `ctx.body.status !== undefined` for this same decision
     // (`routes.ts:89`), so it must reflect the *incoming* patch, not
@@ -238,6 +274,7 @@ pub async fn update(
         description,
         body.status.as_deref(),
         space_id,
+        workspace_id,
         body.metadata,
         completed_at,
     )
@@ -570,6 +607,7 @@ pub async fn create_task(
         }
     }
     let plan = get_plan(pool, user_id, id).await?;
+    check_space(pool, user_id, body.space_id.as_deref()).await?;
 
     let criteria = body
         .acceptance_criteria
@@ -585,6 +623,7 @@ pub async fn create_task(
         body.description.as_deref(),
         criteria,
         body.metadata,
+        body.space_id.as_deref(),
     )
     .await?
     .ok_or_else(|| AppError::NotFound("Plan".into()))?;
@@ -646,6 +685,8 @@ pub async fn update_task(
         validate_task_status(status)?;
     }
     let plan = get_plan(pool, user_id, id).await?;
+    let task_space = body.space_id.as_ref().map(|s| s.as_deref());
+    check_space(pool, user_id, task_space.flatten()).await?;
 
     let description = body.description.as_ref().map(|d| d.as_deref());
     let criteria = body
@@ -669,6 +710,7 @@ pub async fn update_task(
         criteria,
         body.metadata.clone(),
         status_for_generic_update,
+        task_space,
     )
     .await?
     .ok_or_else(|| AppError::NotFound("PlanTask".into()))?;

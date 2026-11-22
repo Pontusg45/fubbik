@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, plan_id, title, description,\n                  acceptance_criteria AS \"acceptance_criteria: Json<serde_json::Value>\",\n                  status, \"order\",\n                  created_at AS \"created_at: UtcTimestamp\",\n                  updated_at AS \"updated_at: UtcTimestamp\",\n                  metadata AS \"metadata: Json<serde_json::Value>\"\n           FROM plan_task\n           WHERE id = $1 AND plan_id = $2\n             AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $2 AND p.user_id = $3)",
+  "query": "INSERT INTO plan (id, title, description, status, user_id, space_id, workspace_id, metadata)\n           VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7)\n           RETURNING id, title, description, status, user_id, space_id, workspace_id,\n                     created_at AS \"created_at: UtcTimestamp\",\n                     updated_at AS \"updated_at: UtcTimestamp\",\n                     completed_at AS \"completed_at: UtcTimestamp\",\n                     metadata AS \"metadata: Json<serde_json::Value>\"",
   "describe": {
     "columns": [
       {
@@ -10,33 +10,33 @@
       },
       {
         "ordinal": 1,
-        "name": "plan_id",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 2,
         "name": "title",
         "type_info": "Text"
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "description",
         "type_info": "Text"
       },
       {
-        "ordinal": 4,
-        "name": "acceptance_criteria: Json<serde_json::Value>",
-        "type_info": "Jsonb"
-      },
-      {
-        "ordinal": 5,
+        "ordinal": 3,
         "name": "status",
         "type_info": "Text"
       },
       {
+        "ordinal": 4,
+        "name": "user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "space_id",
+        "type_info": "Text"
+      },
+      {
         "ordinal": 6,
-        "name": "order",
-        "type_info": "Int4"
+        "name": "workspace_id",
+        "type_info": "Text"
       },
       {
         "ordinal": 7,
@@ -50,6 +50,11 @@
       },
       {
         "ordinal": 9,
+        "name": "completed_at: UtcTimestamp",
+        "type_info": "Timestamp"
+      },
+      {
+        "ordinal": 10,
         "name": "metadata: Json<serde_json::Value>",
         "type_info": "Jsonb"
       }
@@ -58,21 +63,26 @@
       "Left": [
         "Text",
         "Text",
-        "Text"
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
       ]
     },
     "nullable": [
       false,
       false,
-      false,
       true,
       false,
       false,
+      true,
+      true,
       false,
       false,
-      false,
+      true,
       false
     ]
   },
-  "hash": "8d058579ca000e07138873885661c04f64050469dc69fcf19e11204e0ca4231a"
+  "hash": "1a8d3bd8bfaa85a473fb6fce529313be9518cce6c241e05c5ffc1437186ab64b"
 }

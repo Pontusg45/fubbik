@@ -4,7 +4,8 @@ use axum::{Json, Router};
 use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry};
 
 use super::dto::{
-    AckRunBody, BoardQuery, BoardSnapshot, ClaimBody, ClaimResponse, CreateEntryBody, JoinRunBody,
+    AckRunBody, ActiveBoardQuery, ActiveRunsResponse, BoardQuery, BoardSnapshot, ClaimBody,
+    ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody, JoinRunBody,
     TransitionTaskBody, TransitionTaskResponse,
 };
 use super::service;
@@ -91,9 +92,36 @@ pub async fn ack_board(
     ))
 }
 
+#[utoipa::path(post, path = "/api/plans/{planId}/board/claim-next", request_body = ClaimNextBody,
+    params(("planId" = String, Path,)), responses((status = 200, body = ClaimNextResponse), (status = 400), (status = 404), (status = 409)))]
+pub async fn claim_next(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path(plan_id): Path<String>,
+    ReqJson(body): ReqJson<ClaimNextBody>,
+) -> ApiResult<Json<ClaimNextResponse>> {
+    Ok(Json(
+        service::claim_next(&state.pool, &user.id, &plan_id, body).await?,
+    ))
+}
+
+#[utoipa::path(get, path = "/api/board/active", params(ActiveBoardQuery),
+    responses((status = 200, body = ActiveRunsResponse)))]
+pub async fn active_runs(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(query): Query<ActiveBoardQuery>,
+) -> ApiResult<Json<ActiveRunsResponse>> {
+    Ok(Json(
+        service::active_runs(&state.pool, &user.id, query.space_id.as_deref()).await?,
+    ))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/plans/{planId}/board", get(read_board))
+        .route("/api/board/active", get(active_runs))
+        .route("/api/plans/{planId}/board/claim-next", post(claim_next))
         .route("/api/plans/{planId}/board/runs", post(join_board))
         .route(
             "/api/plans/{planId}/board/tasks/{taskId}/claim",

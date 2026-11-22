@@ -23,6 +23,7 @@ function NewPlanPage() {
     const [description, setDescription] = useState("");
     const [descTab, setDescTab] = useState<"edit" | "preview">("edit");
     const [spaceId, setSpaceId] = useState<string>("");
+    const [workspaceId, setWorkspaceId] = useState<string>("");
     const [selectedRequirementIds, setSelectedRequirementIds] = useState<string[]>([]);
     const [requirementsExpanded, setRequirementsExpanded] = useState(false);
     const [requirementsQuery, setRequirementsQueryDraft] = useState("");
@@ -32,6 +33,11 @@ function NewPlanPage() {
     const spacesQuery = useApiListQuery<{ id: string; name: string }>({
         queryKey: ["spaces"],
         queryFn: () => api.api.spaces.get() as unknown as Promise<{ data: Array<{ id: string; name: string }>; error: unknown }>
+    });
+
+    const workspacesQuery = useApiListQuery<{ id: string; name: string }>({
+        queryKey: ["workspaces"],
+        queryFn: () => api.api.workspaces.get() as unknown as Promise<{ data: Array<{ id: string; name: string }>; error: unknown }>
     });
 
     const requirementsListQuery = useApiListQuery<RequirementRow>({
@@ -55,6 +61,7 @@ function NewPlanPage() {
             const body: any = { title: title.trim() };
             if (description.trim()) body.description = description.trim();
             if (spaceId) body.spaceId = spaceId;
+            if (workspaceId) body.workspaceId = workspaceId;
             if (selectedRequirementIds.length > 0) body.requirementIds = selectedRequirementIds;
             const tasks = bootstrapTasks
                 .split("\n")
@@ -150,6 +157,25 @@ function NewPlanPage() {
                         ))}
                     </select>
                 </div>
+
+                {(workspacesQuery.data ?? []).length > 0 && (
+                    <div className="space-y-2">
+                        <Label htmlFor="workspace">Workspace (optional, for plans spanning several spaces)</Label>
+                        <select
+                            id="workspace"
+                            value={workspaceId}
+                            onChange={e => setWorkspaceId(e.target.value)}
+                            className="bg-background w-full rounded-md border px-3 py-2 text-sm"
+                        >
+                            <option value="">— none —</option>
+                            {(workspacesQuery.data ?? []).map(w => (
+                                <option key={w.id} value={w.id}>
+                                    {w.name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                )}
 
                 {/* Requirements picker — collapsed by default */}
                 <div className="rounded-md border">

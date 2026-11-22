@@ -33,6 +33,7 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
         "list_plans" => {
             let mut query = Vec::new();
             push_string(&mut query, arguments, "spaceId", "spaceId");
+            push_string(&mut query, arguments, "workspaceId", "workspaceId");
             push_string(&mut query, arguments, "status", "status");
             push_string(&mut query, arguments, "requirementId", "requirementId");
             json_result(api.get("/api/plans", &query).await?)
@@ -165,7 +166,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "create_plan",
             "Create a new implementation plan",
             object(
-                json!({"title":{"type":"string"},"description":{"type":"string"},"spaceId":{"type":"string"},"requirementIds":{"type":"array","items":{"type":"string"}}}),
+                json!({"title":{"type":"string"},"description":{"type":"string"},"spaceId":{"type":"string"},"workspaceId":{"type":"string","description":"Group of spaces this plan spans (multi-project plans)"},"requirementIds":{"type":"array","items":{"type":"string"}}}),
                 &["title"],
             ),
         ),
@@ -173,7 +174,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "list_plans",
             "List plans with optional filters",
             object(
-                json!({"spaceId":{"type":"string"},"status":{"type":"string"},"requirementId":{"type":"string"}}),
+                json!({"spaceId":{"type":"string","description":"Plans in this space or in a workspace containing it"},"workspaceId":{"type":"string"},"status":{"type":"string"},"requirementId":{"type":"string"}}),
                 &[],
             ),
         ),
@@ -186,7 +187,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "update_plan",
             "Update plan title, description, or status",
             object(
-                json!({"planId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"status":{"type":"string","enum":plan_statuses()}}),
+                json!({"planId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"workspaceId":{"type":["string","null"]},"status":{"type":"string","enum":plan_statuses()}}),
                 &["planId"],
             ),
         ),
@@ -234,7 +235,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "add_plan_task",
             "Add a task to a plan",
             object(
-                json!({"planId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"chunks":{"type":"array","items":task_chunk()},"dependsOnTaskIds":{"type":"array","items":{"type":"string"}}}),
+                json!({"planId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"chunks":{"type":"array","items":task_chunk()},"dependsOnTaskIds":{"type":"array","items":{"type":"string"}},"spaceId":{"type":"string","description":"Space (project) this task touches; set it explicitly, the default space is not injected here"}}),
                 &["planId", "title"],
             ),
         ),
@@ -242,7 +243,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "update_plan_task",
             "Update a task in a plan",
             object(
-                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"status":{"type":"string","enum":["pending","in_progress","done","skipped","blocked"]}}),
+                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"spaceId":{"type":["string","null"],"description":"Space (project) this task touches; null clears it"},"status":{"type":"string","enum":["pending","in_progress","done","skipped","blocked"]}}),
                 &["planId", "taskId"],
             ),
         ),

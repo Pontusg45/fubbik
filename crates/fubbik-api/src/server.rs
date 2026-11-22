@@ -66,6 +66,13 @@ pub async fn serve(
         graph::sync::spawn_behavior_sync(pool.clone(), background.clone());
     }
     graph::projection::spawn_projection_worker(pool.clone(), background.clone());
+    // Silent agent runs only matter on the coordination board.
+    if options
+        .features
+        .enabled(fubbik_config::Feature::Coordination)
+    {
+        crate::coordination::reaper::spawn(pool.clone(), background.clone());
+    }
     let shutdown_pool = pool.clone();
     let state = AppState {
         pool,

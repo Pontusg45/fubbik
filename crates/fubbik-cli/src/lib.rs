@@ -61,6 +61,9 @@ pub enum PlanCommand {
         description: Option<String>,
         #[arg(short, long, visible_alias = "codebase")]
         space: Option<String>,
+        /// Workspace id (a group of spaces) the plan spans
+        #[arg(long)]
+        workspace: Option<String>,
     },
     /// Change plan status
     Status { id: String, status: String },
@@ -70,6 +73,9 @@ pub enum PlanCommand {
         title: String,
         #[arg(short, long)]
         description: Option<String>,
+        /// Space (project) this task touches, by name or id
+        #[arg(short, long, visible_alias = "codebase")]
+        space: Option<String>,
     },
     /// Mark a plan task as done
     TaskDone { plan_id: String, task_id: String },

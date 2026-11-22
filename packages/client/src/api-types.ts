@@ -91,6 +91,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/board/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["active_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/capabilities": {
         parameters: {
             query?: never;
@@ -2366,6 +2382,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plans/{planId}/board/claim-next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claim_next"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{planId}/board/entries": {
         parameters: {
             query?: never;
@@ -3641,6 +3673,36 @@ export interface components {
             /** Format: int64 */
             throughSequence: number;
         };
+        ActiveClaim: {
+            /** Format: date-time */
+            leaseExpiresAt: string;
+            taskId: string;
+            taskTitle: string;
+        };
+        ActiveRun: {
+            claims: components["schemas"]["ActiveClaim"][];
+            handle: string;
+            /** Format: date-time */
+            lastHeartbeatAt: string;
+            parentRunId?: string | null;
+            planId: string;
+            planTitle: string;
+            /**
+             * Format: int64
+             * @description `question` entries this run wrote that nobody has replied to yet.
+             */
+            questionsAsked: number;
+            /**
+             * Format: int64
+             * @description Unanswered `question` entries addressed to this run.
+             */
+            questionsAwaitingAnswer: number;
+            runId: string;
+            spaceId?: string | null;
+        };
+        ActiveRunsResponse: {
+            runs: components["schemas"]["ActiveRun"][];
+        };
         /** @description `camelCase` serialisation matches every other wire type in this crate. */
         Activity: {
             action: string;
@@ -3990,6 +4052,7 @@ export interface components {
             id: string;
             /** Format: int32 */
             order: number;
+            spaceId?: string | null;
             status: string;
             title: string;
         };
@@ -4240,6 +4303,12 @@ export interface components {
             requirements: components["schemas"]["ChunkRequirement"][];
             spaces: components["schemas"]["Space"][];
             tags: components["schemas"]["Tag"][];
+            /**
+             * Format: int32
+             * @description Current version number of the chunk (1 for a never-edited chunk, +1 per
+             *     edit). Pass it back as `expectedVersion` on `PATCH /api/chunks/{id}`.
+             */
+            version: number;
         };
         /**
          * @description Bare `chunk_feature_delta` row — the return shape of
@@ -4396,6 +4465,13 @@ export interface components {
         };
         ChunkVersion: {
             /**
+             * @description Agent that performed the write which produced this snapshot (the
+             *     `X-Fubbik-Agent` header), like `update_tag`. `None` for human/UI writes.
+             */
+            agentLabel?: string | null;
+            /** @description Coordination run that performed that write (`X-Fubbik-Run`). */
+            agentRunId?: string | null;
+            /**
              * @description Nullable, unlike `chunk.alternatives`'s sibling on the live row —
              *     `chunk_version.alternatives` is `jsonb` with no `NOT NULL` and no
              *     default (`0001_init.sql:312`), so a snapshot of a chunk that had
@@ -4443,6 +4519,18 @@ export interface components {
             /** Format: int64 */
             leaseSeconds?: number | null;
             runId: string;
+        };
+        ClaimNextBody: {
+            /** Format: int64 */
+            leaseSeconds?: number | null;
+            runId: string;
+            /** @description Only claim tasks for this space or with no space. */
+            spaceId?: string | null;
+        };
+        /** @description `claim` and `task` are both null when no task is ready. */
+        ClaimNextResponse: {
+            claim?: null | components["schemas"]["TaskClaim"];
+            task?: null | components["schemas"]["PlanTask"];
         };
         ClaimResponse: {
             action: string;
@@ -4941,6 +5029,13 @@ export interface components {
          *     a 400 here).
          */
         CreateFeatureBody: {
+            boundSpaceId?: string | null;
+            /**
+             * @description Bind the feature to `(boundSpaceId, branch)` — a branch overlay. Both
+             *     must be given together; at most one open (inactive/active) overlay
+             *     exists per space and branch (409 otherwise).
+             */
+            branch?: string | null;
             color?: string | null;
             description?: string | null;
             name: string;
@@ -4987,6 +5082,7 @@ export interface components {
             spaceId?: string | null;
             tasks?: components["schemas"]["CreateTaskInput"][] | null;
             title: string;
+            workspaceId?: string | null;
         };
         /**
          * @description Body of `POST /chunks/{id}/proposals`
@@ -5129,6 +5225,7 @@ export interface components {
             dependsOnTaskIds?: string[] | null;
             description?: string | null;
             metadata?: unknown;
+            spaceId?: string | null;
             title: string;
         };
         /**
@@ -5141,6 +5238,7 @@ export interface components {
         CreateTaskInput: {
             acceptanceCriteria?: string[] | null;
             description?: string | null;
+            spaceId?: string | null;
             title: string;
         };
         /**
@@ -5529,6 +5627,12 @@ export interface components {
          *     omits; see [`FeatureListItem`].
          */
         Feature: {
+            boundSpaceId?: string | null;
+            /**
+             * @description Git branch this feature is bound to (a *branch overlay*), with
+             *     `bound_space_id`. Both are `None` for an ordinary feature.
+             */
+            branch?: string | null;
             /**
              * @description Also free text: `t.String({ maxLength: 7 })` in Node's route schema,
              *     with no format validation anywhere. Not an enum, not validated.
@@ -5604,6 +5708,8 @@ export interface components {
          *     list shape that leaks `userId` and drops `deltaCount`.
          */
         FeatureListItem: {
+            boundSpaceId?: string | null;
+            branch?: string | null;
             color?: string | null;
             /** Format: date-time */
             createdAt: string;
@@ -6361,6 +6467,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             userId: string;
+            workspaceId?: string | null;
         };
         /**
          * @description `camelCase` wire shape of a `plan_analyze_item` row. `kind` stays plain
@@ -6448,6 +6555,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
             userId: string;
+            workspaceId?: string | null;
         };
         /** @description `camelCase` wire shape of a `plan_requirement` row. */
         PlanRequirement: {
@@ -6478,6 +6586,7 @@ export interface components {
             /** Format: int32 */
             order: number;
             planId: string;
+            spaceId?: string | null;
             status: string;
             title: string;
             /** Format: date-time */
@@ -7460,6 +7569,9 @@ export interface components {
         };
         TaggedUpdate: {
             after: components["schemas"]["UpdateState"];
+            /** @description Agent that made the write (`X-Fubbik-Agent`), if it was attributed. */
+            agentLabel?: string | null;
+            agentRunId?: string | null;
             before: components["schemas"]["UpdateState"];
             chunkId: string;
             chunkTitle: string;
@@ -7509,6 +7621,7 @@ export interface components {
             /** Format: int32 */
             order: number;
             planId: string;
+            spaceId?: string | null;
             status: string;
             title: string;
             /** Format: date-time */
@@ -7673,6 +7786,13 @@ export interface components {
             alternatives?: string[] | null;
             consequences?: string | null;
             content?: string | null;
+            /**
+             * Format: int32
+             * @description Optimistic concurrency: the chunk `version` (from `GET /api/chunks/{id}`)
+             *     the caller based this edit on. When set and the chunk has moved on, the
+             *     PATCH is rejected with 409 and nothing is written. Omit to overwrite.
+             */
+            expectedVersion?: number | null;
             isEntryPoint?: boolean | null;
             notAbout?: string[] | null;
             origin?: string | null;
@@ -7765,6 +7885,12 @@ export interface components {
          *     `legacy/api/src/features/service.ts:112`.
          */
         UpdateFeatureBody: {
+            boundSpaceId?: string | null;
+            /**
+             * @description Rebind to `(boundSpaceId, branch)`; both must be sent together. Send
+             *     both as `null` to unbind. Omit both to leave the binding alone.
+             */
+            branch?: string | null;
             color?: string | null;
             description?: string | null;
             name?: string | null;
@@ -7804,6 +7930,7 @@ export interface components {
             spaceId?: string | null;
             status?: string | null;
             title?: string | null;
+            workspaceId?: string | null;
         };
         /**
          * @description Body of `PATCH /requirements/{id}` (`legacy/api/src/requirements/
@@ -7951,6 +8078,7 @@ export interface components {
             acceptanceCriteria?: components["schemas"]["AcceptanceCriterionEntry"][] | null;
             description?: string | null;
             metadata?: unknown;
+            spaceId?: string | null;
             status?: string | null;
             title?: string | null;
         };
@@ -8364,6 +8492,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    active_runs: {
+        parameters: {
+            query?: {
+                spaceId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveRunsResponse"];
+                };
             };
         };
     };
@@ -9123,6 +9272,8 @@ export interface operations {
             query: {
                 tag: string;
                 spaceId?: string | null;
+                /** @description Only updates written by this agent label (`X-Fubbik-Agent`). */
+                agent?: string | null;
             };
             header?: never;
             path?: never;
@@ -9237,6 +9388,12 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10264,6 +10421,11 @@ export interface operations {
         parameters: {
             query: {
                 planId: string;
+                /**
+                 * @description Scope to one task: its chunks first, limited to the task's space (else
+                 *     the plan's space, else the plan's workspace's spaces).
+                 */
+                taskId?: string | null;
                 maxTokens?: string | null;
                 format?: null | components["schemas"]["ContextFormat"];
             };
@@ -10748,6 +10910,8 @@ export interface operations {
                 spaceId?: string | null;
                 status?: string | null;
                 search?: string | null;
+                /** @description Only features bound to this git branch. */
+                branch?: string | null;
             };
             header?: never;
             path?: never;
@@ -12167,7 +12331,9 @@ export interface operations {
     list_plans: {
         parameters: {
             query?: {
+                /** @description Matches plans in this space or in a workspace containing it. */
                 spaceId?: string | null;
+                workspaceId?: string | null;
                 status?: string | null;
                 requirementId?: string | null;
                 includeArchived?: string | null;
@@ -13062,6 +13228,11 @@ export interface operations {
                 runId?: string | null;
                 afterSequence?: number | null;
                 limit?: number | null;
+                /**
+                 * @description Long-poll: when nothing is new after `afterSequence`, block up to this
+                 *     many seconds (max 50) until the board changes.
+                 */
+                waitSeconds?: number | null;
             };
             header?: never;
             path: {
@@ -13086,6 +13257,49 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    claim_next: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimNextBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimNextResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

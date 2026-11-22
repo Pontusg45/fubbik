@@ -10,6 +10,7 @@ import { unwrapEden } from "@/utils/eden";
 
 import type { CoordinationClaim } from "./plan-coordination-panel";
 import type { TaskDependency } from "./plan-tasks-section";
+import { useSpaceNames } from "./use-scope-names";
 
 export type TaskStatus = "pending" | "in_progress" | "done" | "skipped" | "blocked";
 
@@ -32,6 +33,7 @@ export interface Task {
     description: string | null;
     acceptanceCriteria: AcceptanceCriterion[];
     status: TaskStatus;
+    spaceId?: string | null;
     chunks: TaskChunk[];
 }
 
@@ -79,6 +81,7 @@ export function PlanTaskCard({
     dragHandleProps
 }: PlanTaskCardProps) {
     const [expanded, setExpanded] = useState(false);
+    const spaceNames = useSpaceNames();
     const [titleDraft, setTitleDraft] = useState(task.title);
     const [editingTitle, setEditingTitle] = useState(false);
     const [descDraft, setDescDraft] = useState(task.description ?? "");
@@ -204,6 +207,11 @@ export function PlanTaskCard({
                             >
                                 {task.title}
                             </span>
+                            {task.spaceId && (
+                                <span className="bg-muted text-muted-foreground ml-2 rounded px-1.5 py-0.5 text-[10px] font-normal">
+                                    {spaceNames.get(task.spaceId) ?? "space"}
+                                </span>
+                            )}
                         </button>
                     )}
                     {task.description && !expanded && (

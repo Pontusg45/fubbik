@@ -54,6 +54,7 @@ async fn resolve_for_plan_returns_chunks_linked_through_tasks(pool: sqlx::PgPool
         None,
         serde_json::json!([]),
         None,
+        None,
     )
     .await
     .unwrap()
@@ -120,6 +121,7 @@ async fn resolve_for_plan_is_scoped_to_the_owner(pool: sqlx::PgPool) {
         "A task",
         None,
         serde_json::json!([]),
+        None,
         None,
     )
     .await
@@ -274,6 +276,7 @@ async fn resolve_for_plan_preserves_first_encounter_order_across_all_three_sourc
         "A task",
         None,
         serde_json::json!([]),
+        None,
         None,
     )
     .await
@@ -635,6 +638,7 @@ async fn for_plan_returns_the_plans_chunks_within_budget(pool: sqlx::PgPool) {
         None,
         serde_json::json!([]),
         None,
+        None,
     )
     .await
     .unwrap()
@@ -904,6 +908,7 @@ async fn seed_plan_with_chunk(pool: &sqlx::PgPool, user_id: &str, title: &str) -
         None,
         serde_json::json!([]),
         None,
+        None,
     )
     .await
     .unwrap()
@@ -1161,4 +1166,154 @@ async fn snapshots_list_only_returns_the_callers_own(pool: sqlx::PgPool) {
         !ids.contains(&snap_b_id.as_str()),
         "Bob's snapshot must never appear in Alice's list: {ids:?}"
     );
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn resolve_for_task_prefers_task_space_then_plan_space_then_workspace_spaces(
+    pool: sqlx::PgPool,
+) {
+    use fubbik_db::repo::space::{self, NewSpace};
+    use fubbik_db::repo::workspace::{self, NewWorkspace};
+    // Given two spaces in a workspace, a chunk in each, and one global chunk
+    let user_id = seed_user(&pool, "task-space@b.test").await;
+    let mut spaces = vec![];
+    for name in ["front", "back"] {
+        spaces.push(
+            space::create(
+                &pool,
+                &user_id,
+                NewSpace {
+                    name: name.into(),
+                    kind: "wiki".into(),
+                    description: None,
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .id,
+        );
+    }
+    let ws = workspace::create(
+        &pool,
+        &user_id,
+        NewWorkspace {
+            name: "ws".into(),
+            description: None,
+        },
+    )
+    .await
+    .unwrap();
+    for s in &spaces {
+        workspace::add_space(&pool, &user_id, &ws.id, s)
+            .await
+            .unwrap();
+    }
+    let front_chunk = chunk::create(&pool, &user_id, new_chunk("front chunk"))
+        .await
+        .unwrap();
+    let back_chunk = chunk::create(&pool, &user_id, new_chunk("back chunk"))
+        .await
+        .unwrap();
+    let global_chunk = chunk::create(&pool, &user_id, new_chunk("global chunk"))
+        .await
+        .unwrap();
+    for (c, s) in [(&front_chunk, &spaces[0]), (&back_chunk, &spaces[1])] {
+        sqlx::query("INSERT INTO chunk_space (chunk_id, space_id) VALUES ($1, $2)")
+            .bind(&c.id)
+            .bind(s)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let p = plan::create(&pool, &user_id, "Cross-repo", None, None)
+        .await
+        .unwrap();
+    plan::apply_patch(
+        &pool,
+        &user_id,
+        &p.id,
+        None,
+        None,
+        None,
+        None,
+        Some(Some(&ws.id)),
+        None,
+        plan::CompletedAtPatch::Unchanged,
+    )
+    .await
+    .unwrap();
+    let scoped = plan::create_task(
+        &pool,
+        &user_id,
+        &p.id,
+        "front task",
+        None,
+        serde_json::json!([]),
+        None,
+        Some(&spaces[0]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let unscoped = plan::create_task(
+        &pool,
+        &user_id,
+        &p.id,
+        "any task",
+        None,
+        serde_json::json!([]),
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for (t, c) in [
+        (&scoped, &front_chunk),
+        (&scoped, &back_chunk),
+        (&scoped, &global_chunk),
+        (&unscoped, &back_chunk),
+    ] {
+        plan::add_task_chunk(&pool, &user_id, &p.id, &t.id, &c.id, "context")
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    // When / Then: the task's own space wins, global chunks stay
+    let ids = fubbik_api::context::resolvers::resolve_for_task(&pool, &user_id, &p.id, &scoped.id)
+        .await
+        .unwrap();
+    assert!(ids.contains(&front_chunk.id) && ids.contains(&global_chunk.id));
+    assert!(
+        !ids.contains(&back_chunk.id),
+        "other project's chunk leaked: {ids:?}"
+    );
+    // And a task without a space falls back to every space of the workspace
+    let ids =
+        fubbik_api::context::resolvers::resolve_for_task(&pool, &user_id, &p.id, &unscoped.id)
+            .await
+            .unwrap();
+    assert!(ids.contains(&back_chunk.id) && ids.contains(&front_chunk.id));
+    // And with the plan's own space set, the plan space beats the workspace
+    plan::apply_patch(
+        &pool,
+        &user_id,
+        &p.id,
+        None,
+        None,
+        None,
+        Some(Some(&spaces[1])),
+        None,
+        None,
+        plan::CompletedAtPatch::Unchanged,
+    )
+    .await
+    .unwrap();
+    let ids =
+        fubbik_api::context::resolvers::resolve_for_task(&pool, &user_id, &p.id, &unscoped.id)
+            .await
+            .unwrap();
+    assert!(ids.contains(&back_chunk.id) && !ids.contains(&front_chunk.id));
 }

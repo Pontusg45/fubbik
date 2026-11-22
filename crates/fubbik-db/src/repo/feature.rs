@@ -69,6 +69,10 @@ pub struct Feature {
     /// with no format validation anywhere. Not an enum, not validated.
     pub color: Option<String>,
     pub user_id: String,
+    /// Git branch this feature is bound to (a *branch overlay*), with
+    /// `bound_space_id`. Both are `None` for an ordinary feature.
+    pub branch: Option<String>,
+    pub bound_space_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: UtcTimestamp,
     #[schema(value_type = chrono::NaiveDateTime)]
@@ -89,6 +93,8 @@ pub struct FeatureListItem {
     pub priority: i32,
     pub status: String,
     pub color: Option<String>,
+    pub branch: Option<String>,
+    pub bound_space_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: UtcTimestamp,
     #[schema(value_type = chrono::NaiveDateTime)]
@@ -192,39 +198,63 @@ pub async fn create(
     priority: i32,
     color: Option<&str>,
 ) -> AppResult<Feature> {
-    let row = sqlx::query_as!(
-        Feature,
-        r#"INSERT INTO feature (id, name, description, priority, color, user_id)
-           VALUES ($1, $3, $4, $5, $6, $2)
-           RETURNING id, name, description, priority, status, color, user_id,
-                     created_at AS "created_at: UtcTimestamp",
-                     updated_at AS "updated_at: UtcTimestamp""#,
-        id,
-        user_id,
-        name,
-        description,
-        priority,
-        color
-    )
+    create_bound(pool, id, user_id, name, description, priority, color, None).await
+}
+
+/// [`create`] plus an optional `(space_id, branch)` binding. A second open
+/// (inactive/active) feature for the same user, space and branch violates
+/// `feature_branch_binding_idx` and is mapped to a conflict by the caller.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_bound(
+    pool: &PgPool,
+    id: &str,
+    user_id: &str,
+    name: &str,
+    description: Option<&str>,
+    priority: i32,
+    color: Option<&str>,
+    binding: Option<(&str, &str)>,
+) -> AppResult<Feature> {
+    let row = sqlx::query_as::<_, Feature>(&format!(
+        "INSERT INTO feature (id, name, description, priority, color, user_id, bound_space_id, branch)
+         VALUES ($1, $3, $4, $5, $6, $2, $7, $8)
+         RETURNING {FEATURE_COLS}"
+    ))
+    .bind(id)
+    .bind(user_id)
+    .bind(name)
+    .bind(description)
+    .bind(priority)
+    .bind(color)
+    .bind(binding.map(|(s, _)| s))
+    .bind(binding.map(|(_, b)| b))
     .fetch_one(pool)
     .await?;
     Ok(row)
 }
 
+const FEATURE_COLS: &str = "id, name, description, priority, status, color, user_id, branch, \
+     bound_space_id, created_at, updated_at";
+
 /// `WHERE id = $1 AND user_id = $2`, matching Node's `getFeatureById`.
 /// A feature belonging to someone else is indistinguishable from one that
 /// does not exist — both are `None`, both become a 404.
 pub async fn find_by_id(pool: &PgPool, id: &str, user_id: &str) -> AppResult<Option<Feature>> {
-    let row = sqlx::query_as!(
-        Feature,
-        r#"SELECT id, name, description, priority, status, color, user_id,
-                  created_at AS "created_at: UtcTimestamp",
-                  updated_at AS "updated_at: UtcTimestamp"
-           FROM feature WHERE id = $1 AND user_id = $2"#,
-        id,
-        user_id
-    )
-    .fetch_optional(pool)
+    let mut connection = pool.acquire().await?;
+    find_by_id_in(&mut connection, id, user_id).await
+}
+
+pub async fn find_by_id_in(
+    connection: &mut sqlx::PgConnection,
+    id: &str,
+    user_id: &str,
+) -> AppResult<Option<Feature>> {
+    let row = sqlx::query_as::<_, Feature>(&format!(
+        "SELECT {FEATURE_COLS} FROM feature WHERE id = $1 AND user_id = $2"
+    ))
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(&mut *connection)
     .await?;
     Ok(row)
 }
@@ -238,6 +268,8 @@ pub struct ListParams<'a> {
     pub space_id: Option<&'a str>,
     pub status: Option<&'a str>,
     pub search: Option<&'a str>,
+    /// Only features bound to this git branch (empty string = no filter).
+    pub branch: Option<&'a str>,
 }
 
 /// Lists a user's features with their delta counts.
@@ -272,12 +304,13 @@ pub async fn list(
     let search = params.search.filter(|s| !s.is_empty());
     let space_id = params.space_id.filter(|s| !s.is_empty());
 
-    let rows = sqlx::query_as!(
-        FeatureListItem,
+    let branch = params.branch.filter(|s| !s.is_empty());
+
+    let rows = sqlx::query_as::<_, FeatureListItem>(
         r#"SELECT f.id, f.name, f.description, f.priority, f.status, f.color,
-                  f.created_at AS "created_at: UtcTimestamp",
-                  f.updated_at AS "updated_at: UtcTimestamp",
-                  count(d.id)::int AS "delta_count!"
+                  f.branch, f.bound_space_id,
+                  f.created_at, f.updated_at,
+                  count(d.id)::int AS delta_count
            FROM feature f
            LEFT JOIN chunk_feature_delta d ON d.feature_id = f.id
            WHERE f.user_id = $1
@@ -288,13 +321,15 @@ pub async fn list(
                              WHERE fs.feature_id = f.id AND fs.space_id = $4)
                   OR NOT EXISTS (SELECT 1 FROM feature_space fs
                                  WHERE fs.feature_id = f.id))
+             AND ($5::text IS NULL OR f.branch = $5)
            GROUP BY f.id
            ORDER BY f.priority ASC, f.id ASC"#,
-        user_id,
-        status,
-        search,
-        space_id
     )
+    .bind(user_id)
+    .bind(status)
+    .bind(search)
+    .bind(space_id)
+    .bind(branch)
     .fetch_all(pool)
     .await?;
     Ok(rows)
@@ -326,8 +361,8 @@ pub struct FeaturePatch {
 /// This port short-circuits to a plain re-select instead, the same way
 /// `requirement::update` and `use_case::update` do, so an all-omitted patch
 /// is a 200 no-op and `updated_at` stays untouched.
-pub async fn update(
-    pool: &PgPool,
+pub async fn update_in(
+    connection: &mut sqlx::PgConnection,
     id: &str,
     user_id: &str,
     patch: FeaturePatch,
@@ -338,7 +373,7 @@ pub async fn update(
         && patch.status.is_none()
         && patch.color.is_none()
     {
-        return find_by_id(pool, id, user_id).await;
+        return find_by_id_in(connection, id, user_id).await;
     }
 
     let (description_set, description_val) = match patch.description {
@@ -350,9 +385,8 @@ pub async fn update(
         None => (false, None),
     };
 
-    let row = sqlx::query_as!(
-        Feature,
-        r#"UPDATE feature SET
+    let row = sqlx::query_as::<_, Feature>(&format!(
+        "UPDATE feature SET
              name = COALESCE($3, name),
              description = CASE WHEN $4 THEN $5 ELSE description END,
              priority = COALESCE($6, priority),
@@ -360,37 +394,41 @@ pub async fn update(
              color = CASE WHEN $8 THEN $9 ELSE color END,
              updated_at = now()
            WHERE id = $1 AND user_id = $2
-           RETURNING id, name, description, priority, status, color, user_id,
-                     created_at AS "created_at: UtcTimestamp",
-                     updated_at AS "updated_at: UtcTimestamp""#,
-        id,
-        user_id,
-        patch.name,
-        description_set,
-        description_val,
-        patch.priority,
-        patch.status,
-        color_set,
-        color_val
-    )
-    .fetch_optional(pool)
+           RETURNING {FEATURE_COLS}"
+    ))
+    .bind(id)
+    .bind(user_id)
+    .bind(patch.name)
+    .bind(description_set)
+    .bind(description_val)
+    .bind(patch.priority)
+    .bind(patch.status)
+    .bind(color_set)
+    .bind(color_val)
+    .fetch_optional(&mut *connection)
     .await?;
     Ok(row)
+}
+
+pub async fn update(
+    pool: &PgPool,
+    id: &str,
+    user_id: &str,
+    patch: FeaturePatch,
+) -> AppResult<Option<Feature>> {
+    let mut connection = pool.acquire().await?;
+    update_in(&mut connection, id, user_id, patch).await
 }
 
 /// Deletes and returns the removed row (Node returns the deleted feature so
 /// the service can 404 on `null`). `chunk_feature_delta`, `feature_space`
 /// and `user_active_feature` all cascade off `feature.id`.
 pub async fn delete(pool: &PgPool, id: &str, user_id: &str) -> AppResult<Option<Feature>> {
-    let row = sqlx::query_as!(
-        Feature,
-        r#"DELETE FROM feature WHERE id = $1 AND user_id = $2
-           RETURNING id, name, description, priority, status, color, user_id,
-                     created_at AS "created_at: UtcTimestamp",
-                     updated_at AS "updated_at: UtcTimestamp""#,
-        id,
-        user_id
-    )
+    let row = sqlx::query_as::<_, Feature>(&format!(
+        "DELETE FROM feature WHERE id = $1 AND user_id = $2 RETURNING {FEATURE_COLS}"
+    ))
+    .bind(id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await?;
     Ok(row)
@@ -540,6 +578,116 @@ pub async fn spaces_for_feature(
 }
 
 // ---------------------------------------------------------------------------
+// branch overlays
+// ---------------------------------------------------------------------------
+
+/// Rebinds (or clears, with `None`) a feature's `(space, branch)`.
+pub async fn set_binding_in(
+    connection: &mut sqlx::PgConnection,
+    id: &str,
+    user_id: &str,
+    binding: Option<(&str, &str)>,
+) -> AppResult<Option<Feature>> {
+    let row = sqlx::query_as::<_, Feature>(&format!(
+        "UPDATE feature SET bound_space_id = $3, branch = $4, updated_at = now()
+         WHERE id = $1 AND user_id = $2 RETURNING {FEATURE_COLS}"
+    ))
+    .bind(id)
+    .bind(user_id)
+    .bind(binding.map(|(s, _)| s))
+    .bind(binding.map(|(_, b)| b))
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(row)
+}
+
+pub async fn set_binding(
+    pool: &PgPool,
+    id: &str,
+    user_id: &str,
+    binding: Option<(&str, &str)>,
+) -> AppResult<Option<Feature>> {
+    let mut connection = pool.acquire().await?;
+    set_binding_in(&mut connection, id, user_id, binding).await
+}
+
+/// The open (inactive/active) feature bound to exactly `(space_id, branch)`.
+pub async fn find_bound(
+    pool: &PgPool,
+    user_id: &str,
+    space_id: &str,
+    branch: &str,
+) -> AppResult<Option<Feature>> {
+    let row = sqlx::query_as::<_, Feature>(&format!(
+        "SELECT {FEATURE_COLS} FROM feature
+         WHERE user_id = $1 AND bound_space_id = $2 AND branch = $3
+           AND status IN ('inactive', 'active')"
+    ))
+    .bind(user_id)
+    .bind(space_id)
+    .bind(branch)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// The open branch overlay that applies to one chunk for `branch`: bound to
+/// that branch and to a space the chunk belongs to. If the chunk sits in
+/// several bound spaces the highest-priority feature wins.
+pub async fn bound_feature_for_chunk(
+    pool: &PgPool,
+    user_id: &str,
+    branch: &str,
+    chunk_id: &str,
+) -> AppResult<Option<Feature>> {
+    let row = sqlx::query_as::<_, Feature>(
+        "SELECT f.id, f.name, f.description, f.priority, f.status, f.color, f.user_id,
+                f.branch, f.bound_space_id, f.created_at, f.updated_at
+         FROM feature f
+         JOIN chunk_space cs ON cs.space_id = f.bound_space_id AND cs.chunk_id = $3
+         WHERE f.user_id = $1 AND f.branch = $2 AND f.status IN ('inactive', 'active')
+         ORDER BY f.priority DESC, f.id ASC
+         LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(branch)
+    .bind(chunk_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+/// Deltas of the open branch overlays for `branch`, restricted to chunks that
+/// belong to the overlay's bound space. Ordered by feature priority ascending
+/// so a fold applies the highest priority last.
+pub async fn branch_deltas_for_chunks(
+    pool: &PgPool,
+    chunk_ids: &[String],
+    user_id: &str,
+    branch: &str,
+) -> AppResult<Vec<(String, serde_json::Value)>> {
+    if chunk_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows: Vec<(String, Json<serde_json::Value>)> = sqlx::query_as(
+        "SELECT d.chunk_id, d.delta
+         FROM chunk_feature_delta d
+         JOIN feature f ON f.id = d.feature_id
+         JOIN chunk c ON c.id = d.chunk_id AND c.user_id = $2
+         JOIN chunk_space cs ON cs.chunk_id = d.chunk_id AND cs.space_id = f.bound_space_id
+         WHERE d.chunk_id = ANY($1) AND f.user_id = $2 AND f.branch = $3
+           AND f.status IN ('inactive', 'active')
+         ORDER BY d.chunk_id ASC, f.priority ASC, d.id ASC",
+    )
+    .bind(chunk_ids)
+    .bind(user_id)
+    .bind(branch)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(c, d)| (c, d.0)).collect())
+}
+
+// ---------------------------------------------------------------------------
 // user_active_feature
 // ---------------------------------------------------------------------------
 
@@ -642,6 +790,55 @@ pub async fn upsert_delta(
     .fetch_optional(pool)
     .await?;
     Ok(row)
+}
+
+/// The stored delta and its write counter for one `(chunk, feature)` pair,
+/// or `None` when no delta exists yet.
+pub async fn delta_state_in(
+    connection: &mut sqlx::PgConnection,
+    chunk_id: &str,
+    feature_id: &str,
+) -> AppResult<Option<(serde_json::Value, i32)>> {
+    let row: Option<(Json<serde_json::Value>, i32)> = sqlx::query_as(
+        "SELECT delta, version FROM chunk_feature_delta
+         WHERE chunk_id = $1 AND feature_id = $2",
+    )
+    .bind(chunk_id)
+    .bind(feature_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(row.map(|(d, v)| (d.0, v)))
+}
+
+/// [`upsert_delta`] inside a caller's transaction that also bumps the delta's
+/// `version` counter (1 on insert, +1 per replace). Returns the new version,
+/// or `None` when the chunk or feature is not the caller's.
+pub async fn upsert_delta_versioned_in(
+    connection: &mut sqlx::PgConnection,
+    id: &str,
+    chunk_id: &str,
+    feature_id: &str,
+    user_id: &str,
+    delta: &serde_json::Value,
+) -> AppResult<Option<i32>> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO chunk_feature_delta (id, chunk_id, feature_id, delta)
+         SELECT $1, c.id, f.id, $5
+         FROM chunk c
+         JOIN feature f ON f.id = $3
+         WHERE c.id = $2 AND c.user_id = $4 AND f.user_id = $4
+         ON CONFLICT (chunk_id, feature_id)
+           DO UPDATE SET delta = EXCLUDED.delta, updated_at = now(),
+                         version = chunk_feature_delta.version + 1
+         RETURNING version",
+    )
+    .bind(id)
+    .bind(chunk_id)
+    .bind(feature_id)
+    .bind(user_id)
+    .bind(Json(delta))
+    .fetch_optional(&mut *connection)
+    .await?)
 }
 
 /// Every feature delta touching one chunk, newest-priority-last.
@@ -844,11 +1041,13 @@ pub async fn merge_feature_deltas(
     let mut affected: Vec<String> = Vec::new();
 
     for (chunk_id, delta) in deltas {
-        let existing = sqlx::query!(
-            "SELECT title, content, type FROM chunk WHERE id = $1 AND user_id = $2",
-            chunk_id,
-            user_id
+        // `FOR UPDATE` serializes against concurrent versioned writes so the
+        // `max(version) + 1` below cannot collide on the unique index.
+        let existing: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT title, content, type FROM chunk WHERE id = $1 AND user_id = $2 FOR UPDATE",
         )
+        .bind(chunk_id)
+        .bind(user_id)
         .fetch_optional(&mut *tx)
         .await?;
         // Node: `if (!existing) continue;`
@@ -861,9 +1060,9 @@ pub async fn merge_feature_deltas(
              FROM chunk_version v WHERE v.chunk_id = $2",
             version_id,
             chunk_id,
-            existing.title,
-            existing.content,
-            existing.r#type
+            existing.0,
+            existing.1,
+            existing.2
         )
         .execute(&mut *tx)
         .await?;

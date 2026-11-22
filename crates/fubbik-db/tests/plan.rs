@@ -989,6 +989,7 @@ async fn seed_task(pool: &PgPool, user_id: &str, plan_id: &str, title: &str) -> 
         None,
         serde_json::json!([]),
         None,
+        None,
     )
     .await
     .unwrap()
@@ -1063,6 +1064,7 @@ async fn create_task_defaults_status_to_pending_and_appends_order(pool: PgPool) 
         Some("desc"),
         serde_json::json!([{"text": "x", "done": false}]),
         Some(serde_json::json!({"k": "v"})),
+        None,
     )
     .await
     .unwrap()
@@ -1096,6 +1098,7 @@ async fn cannot_create_a_task_for_another_users_plan(pool: PgPool) {
         "evil",
         None,
         serde_json::json!([]),
+        None,
         None,
     )
     .await
@@ -1131,6 +1134,7 @@ async fn update_task_round_trip_and_no_op_is_a_reselect(pool: PgPool) {
         None,
         None,
         Some("in_progress"),
+        None,
     )
     .await
     .unwrap()
@@ -1143,10 +1147,12 @@ async fn update_task_round_trip_and_no_op_is_a_reselect(pool: PgPool) {
     );
     assert_eq!(updated.status, "in_progress");
 
-    let noop = plan::update_task(&pool, &alice, &p.id, &t.id, None, None, None, None, None)
-        .await
-        .unwrap()
-        .expect("no-op patch must still find the row");
+    let noop = plan::update_task(
+        &pool, &alice, &p.id, &t.id, None, None, None, None, None, None,
+    )
+    .await
+    .unwrap()
+    .expect("no-op patch must still find the row");
     assert_eq!(
         noop.updated_at, updated.updated_at,
         "a no-op patch must not bump updated_at"
@@ -1168,6 +1174,7 @@ async fn cannot_update_another_users_task(pool: PgPool) {
         &p.id,
         &t.id,
         Some("hijacked"),
+        None,
         None,
         None,
         None,
@@ -1535,6 +1542,7 @@ async fn marking_done_and_unblocking_happy_path(pool: PgPool) {
         None,
         None,
         Some("blocked"),
+        None,
     )
     .await
     .unwrap();
@@ -1574,6 +1582,7 @@ async fn only_blocked_dependents_are_unblocked(pool: PgPool) {
         None,
         None,
         Some("in_progress"),
+        None,
     )
     .await
     .unwrap();
@@ -1663,6 +1672,7 @@ async fn mark_task_done_and_unblock_rolls_back_when_the_unblock_step_fails(pool:
         None,
         None,
         Some("blocked"),
+        None,
     )
     .await
     .unwrap();
@@ -2012,4 +2022,164 @@ async fn list_activity_by_entity_is_user_scoped(pool: PgPool) {
         "must not include bob's row even though entity_type and entity_id both match"
     );
     assert_eq!(alices_view[0].user_id, alice);
+}
+
+async fn seed_workspace(pool: &PgPool, user_id: &str, spaces: &[&str]) -> String {
+    use fubbik_db::repo::workspace::{self, NewWorkspace};
+    let ws = workspace::create(
+        pool,
+        user_id,
+        NewWorkspace {
+            name: format!("ws-{}", fubbik_db::new_id()),
+            description: None,
+        },
+    )
+    .await
+    .unwrap();
+    for space_id in spaces {
+        workspace::add_space(pool, user_id, &ws.id, space_id)
+            .await
+            .unwrap();
+    }
+    ws.id
+}
+
+#[sqlx::test]
+async fn plan_workspace_and_task_space_round_trip_and_clear_on_delete(pool: PgPool) {
+    // Given a plan in a workspace and a task bound to a space
+    let user_id = seed_user(&pool, "ws-plan@b.test").await;
+    let space_id = seed_space(&pool, &user_id, "backend").await;
+    let ws_id = seed_workspace(&pool, &user_id, &[&space_id]).await;
+    let p = plan::create(&pool, &user_id, "Cross-repo", None, None)
+        .await
+        .unwrap();
+    let p = plan::apply_patch(
+        &pool,
+        &user_id,
+        &p.id,
+        None,
+        None,
+        None,
+        None,
+        Some(Some(&ws_id)),
+        None,
+        plan::CompletedAtPatch::Unchanged,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let task = plan::create_task(
+        &pool,
+        &user_id,
+        &p.id,
+        "API",
+        None,
+        serde_json::json!([]),
+        None,
+        Some(&space_id),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // Then both columns read back, and a copy keeps them
+    assert_eq!(p.workspace_id.as_deref(), Some(ws_id.as_str()));
+    assert_eq!(task.space_id.as_deref(), Some(space_id.as_str()));
+    let copy = plan::duplicate(&pool, &user_id, &p.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(copy.workspace_id.as_deref(), Some(ws_id.as_str()));
+    let copied = plan::list_tasks(&pool, &user_id, &copy.id).await.unwrap();
+    assert_eq!(copied[0].space_id.as_deref(), Some(space_id.as_str()));
+    // And the task space can be cleared with an explicit null
+    let cleared = plan::update_task(
+        &pool,
+        &user_id,
+        &p.id,
+        &task.id,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(cleared.space_id.is_none());
+    // And deleting the workspace/space only clears the references
+    sqlx::query("DELETE FROM workspace WHERE id = $1")
+        .bind(&ws_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after = plan::find_by_id(&pool, &user_id, &p.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after.workspace_id.is_none());
+}
+
+#[sqlx::test]
+async fn list_filters_by_workspace_and_space_through_workspace(pool: PgPool) {
+    // Given plans: one in space A directly, one in workspace {A,B}, one in another workspace
+    let user_id = seed_user(&pool, "ws-list@b.test").await;
+    let a = seed_space(&pool, &user_id, "a").await;
+    let b = seed_space(&pool, &user_id, "b").await;
+    let c = seed_space(&pool, &user_id, "c").await;
+    let ws_ab = seed_workspace(&pool, &user_id, &[&a, &b]).await;
+    let ws_c = seed_workspace(&pool, &user_id, &[&c]).await;
+    let direct = plan::create(&pool, &user_id, "direct", None, Some(&a))
+        .await
+        .unwrap();
+    let via_ws = plan::create(&pool, &user_id, "via ws", None, None)
+        .await
+        .unwrap();
+    let other = plan::create(&pool, &user_id, "other", None, None)
+        .await
+        .unwrap();
+    for (plan_id, ws) in [(&via_ws.id, &ws_ab), (&other.id, &ws_c)] {
+        plan::apply_patch(
+            &pool,
+            &user_id,
+            plan_id,
+            None,
+            None,
+            None,
+            None,
+            Some(Some(ws)),
+            None,
+            plan::CompletedAtPatch::Unchanged,
+        )
+        .await
+        .unwrap();
+    }
+    // When
+    let by_space = plan::list(
+        &pool,
+        &user_id,
+        ListFilter {
+            space_id: Some(a.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let by_ws = plan::list_with_rollups(
+        &pool,
+        &user_id,
+        ListFilter {
+            workspace_id: Some(ws_ab.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    // Then a space filter matches direct plans and workspace plans, a workspace filter only its own
+    let ids: Vec<_> = by_space.iter().map(|p| p.id.clone()).collect();
+    assert_eq!(ids, vec![direct.id.clone(), via_ws.id.clone()]);
+    assert_eq!(by_ws.len(), 1);
+    assert_eq!(by_ws[0].id, via_ws.id);
+    assert_eq!(by_ws[0].workspace_id.as_deref(), Some(ws_ab.as_str()));
 }

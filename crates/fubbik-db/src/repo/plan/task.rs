@@ -53,6 +53,7 @@ pub struct PlanTask {
     pub acceptance_criteria: Json<serde_json::Value>,
     pub status: String,
     pub order: i32,
+    pub space_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: UtcTimestamp,
     #[schema(value_type = chrono::NaiveDateTime)]
@@ -77,7 +78,7 @@ pub async fn list_tasks(pool: &PgPool, user_id: &str, plan_id: &str) -> AppResul
         PlanTask,
         r#"SELECT id, plan_id, title, description,
                   acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                  status, "order",
+                  status, "order", space_id,
                   created_at AS "created_at: UtcTimestamp",
                   updated_at AS "updated_at: UtcTimestamp",
                   metadata AS "metadata: Json<serde_json::Value>"
@@ -109,7 +110,7 @@ pub async fn find_task_by_id(
         PlanTask,
         r#"SELECT id, plan_id, title, description,
                   acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                  status, "order",
+                  status, "order", space_id,
                   created_at AS "created_at: UtcTimestamp",
                   updated_at AS "updated_at: UtcTimestamp",
                   metadata AS "metadata: Json<serde_json::Value>"
@@ -133,6 +134,7 @@ pub async fn find_task_by_id(
 /// defaults to `{}` when omitted, matching the column's own `NOT NULL
 /// DEFAULT '{}'`. `None` means the plan isn't the caller's. Proven
 /// load-bearing in `tests/plan.rs::cannot_create_a_task_for_another_users_plan`.
+#[allow(clippy::too_many_arguments)]
 pub async fn create_task<'e, E: sqlx::PgExecutor<'e>>(
     executor: E,
     user_id: &str,
@@ -141,20 +143,21 @@ pub async fn create_task<'e, E: sqlx::PgExecutor<'e>>(
     description: Option<&str>,
     acceptance_criteria: serde_json::Value,
     metadata: Option<serde_json::Value>,
+    space_id: Option<&str>,
 ) -> AppResult<Option<PlanTask>> {
     let id = crate::new_id();
     let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
     let row = sqlx::query_as!(
         PlanTask,
-        r#"INSERT INTO plan_task (id, plan_id, title, description, acceptance_criteria, status, "order", metadata)
+        r#"INSERT INTO plan_task (id, plan_id, title, description, acceptance_criteria, status, "order", metadata, space_id)
            SELECT $1, p.id, $3, $4, $5, 'pending',
                   COALESCE((SELECT MAX(pt."order") FROM plan_task pt WHERE pt.plan_id = p.id), -1) + 1,
-                  $7
+                  $7, $8
            FROM plan p
            WHERE p.id = $2 AND p.user_id = $6
            RETURNING id, plan_id, title, description,
                      acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                     status, "order",
+                     status, "order", space_id,
                      created_at AS "created_at: UtcTimestamp",
                      updated_at AS "updated_at: UtcTimestamp",
                      metadata AS "metadata: Json<serde_json::Value>""#,
@@ -164,7 +167,8 @@ pub async fn create_task<'e, E: sqlx::PgExecutor<'e>>(
         description,
         acceptance_criteria,
         user_id,
-        metadata
+        metadata,
+        space_id
     )
     .fetch_optional(executor)
     .await?;
@@ -198,12 +202,18 @@ pub async fn update_task(
     acceptance_criteria: Option<serde_json::Value>,
     metadata: Option<serde_json::Value>,
     status: Option<&str>,
+    space_id: Option<Option<&str>>,
 ) -> AppResult<Option<PlanTask>> {
     let (desc_set, desc_val) = match description {
         Some(v) => (true, v),
         None => (false, None),
     };
+    let (space_set, space_val) = match space_id {
+        Some(v) => (true, v),
+        None => (false, None),
+    };
     let has_changes = title.is_some()
+        || space_set
         || desc_set
         || acceptance_criteria.is_some()
         || metadata.is_some()
@@ -218,12 +228,13 @@ pub async fn update_task(
                  acceptance_criteria = COALESCE($7, acceptance_criteria),
                  metadata = COALESCE($8, metadata),
                  status = COALESCE($9, status),
+                 space_id = CASE WHEN $10::bool THEN $11 ELSE space_id END,
                  updated_at = now()
                WHERE id = $1 AND plan_id = $2
                  AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $2 AND p.user_id = $3)
                RETURNING id, plan_id, title, description,
                          acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                         status, "order",
+                         status, "order", space_id,
                          created_at AS "created_at: UtcTimestamp",
                          updated_at AS "updated_at: UtcTimestamp",
                          metadata AS "metadata: Json<serde_json::Value>""#,
@@ -235,7 +246,9 @@ pub async fn update_task(
             desc_val,
             acceptance_criteria,
             metadata,
-            status
+            status,
+            space_set,
+            space_val
         )
         .fetch_optional(pool)
         .await?

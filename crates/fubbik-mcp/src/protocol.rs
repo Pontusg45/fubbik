@@ -2,10 +2,12 @@ use anyhow::Result;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::{Server, error_response};
+use crate::{Server, ServerOptions, error_response};
 
-pub async fn run(base_url: &str) -> Result<()> {
-    let server = Server::new(base_url);
+pub async fn run(base_url: &str, options: ServerOptions) -> Result<()> {
+    let mut server = Server::with_options(base_url, options);
+    server.detect_branch();
+    server.resolve_auto_space().await;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
 

@@ -127,9 +127,18 @@ Input Source → Chunk Resolver → Enrichment (health, stale, features) → Sco
 
 ### MCP Server
 
-- Located at `crates/fubbik-mcp/`; run by `fubbik mcp` (JSON-RPC over stdio). `fubbik mcp-tools` lists the tools (53 today)
+- Located at `crates/fubbik-mcp/`; run by `fubbik mcp` (JSON-RPC over stdio). `fubbik mcp-tools` lists the tools
 - It is an HTTP client of the API (`src/api.rs`, `ApiClient`), not a database client. Server URL: `--url`, else `FUBBIK_SERVER_URL`, else
   the CLI's configured URL, else `http://localhost:3000`. `agents/mcp/claude-code.json` is a ready-made Claude Code config
+- Scope and identity: `fubbik mcp --space <id|auto>` / `FUBBIK_SPACE` sets a default space, injected as `spaceId` into every tool that
+  accepts one and was called without it (`spaceId: "*"` opts out; global chunks are still included). `auto` resolves once at startup from
+  the process cwd (git `remote.origin.url` + path via `GET /api/spaces/detect`, like `fubbik space current`) and runs unscoped when
+  nothing matches. `--agent` / `FUBBIK_AGENT` is sent as `X-Fubbik-Agent` (and `X-Fubbik-Run` after `join_board`); the API stores both on
+  `chunk_version` (`agentLabel`/`agentRunId` in history, `agent` filter on `GET /api/chunks/updates`). The `whoami` tool and the
+  initialize `instructions` show the active scope. Add to `.mcp.json` `env`: `{"FUBBIK_SPACE": "auto", "FUBBIK_AGENT": "claude-code"}`
+- Writes: `create_chunk` sends `origin: "ai"` (a draft needing review) unless the caller passes `origin`. `get_chunk` returns `version`;
+  `update_chunk` takes `expectedVersion` and the API answers 409 (with the current version) if the chunk moved on. Steer content edits to
+  `propose_chunk_update`
 - Core tools (chunks, context, snapshots, requirements, vocabulary, quick tasks) are defined in `src/lib.rs` (`tools()`); plan, matrix and
   coordination tools live in `src/tools/{plan,matrix,coordination}.rs`, each with `definitions()` and `handles(name)`
 - Key tools: `get_context`, `get_context_for_task`, `create_plan`, `add_plan_task`, `create_requirements_batch`, `get_matrix_view`,

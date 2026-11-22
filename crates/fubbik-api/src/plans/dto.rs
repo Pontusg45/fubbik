@@ -9,7 +9,9 @@ use fubbik_db::repo::plan::{
 #[derive(serde::Deserialize, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase")]
 pub struct ListPlansQuery {
+    /// Matches plans in this space or in a workspace containing it.
     pub space_id: Option<String>,
+    pub workspace_id: Option<String>,
     pub status: Option<String>,
     pub requirement_id: Option<String>,
     pub include_archived: Option<String>,
@@ -19,6 +21,7 @@ impl ListPlansQuery {
     pub fn into_filter(self) -> fubbik_db::repo::plan::ListFilter {
         fubbik_db::repo::plan::ListFilter {
             space_id: self.space_id,
+            workspace_id: self.workspace_id,
             status: self.status,
             task_queue_only: false,
             requirement_id: self.requirement_id,
@@ -38,6 +41,7 @@ pub struct CreateTaskInput {
     pub title: String,
     pub description: Option<String>,
     pub acceptance_criteria: Option<Vec<String>>,
+    pub space_id: Option<String>,
 }
 
 /// Body of `POST /api/plans` (`legacy/api/src/plans/routes.ts:62-77`).
@@ -47,6 +51,7 @@ pub struct CreatePlanBody {
     pub title: String,
     pub description: Option<String>,
     pub space_id: Option<String>,
+    pub workspace_id: Option<String>,
     pub requirement_ids: Option<Vec<String>>,
     pub tasks: Option<Vec<CreateTaskInput>>,
     pub metadata: Option<serde_json::Value>,
@@ -70,6 +75,8 @@ pub struct UpdatePlanBody {
     pub status: Option<String>,
     #[serde(default, deserialize_with = "deserialize_some")]
     pub space_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub workspace_id: Option<Option<String>>,
     pub metadata: Option<serde_json::Value>,
 }
 
@@ -154,6 +161,7 @@ pub struct CreateTaskBody {
     pub chunks: Option<Vec<TaskChunkInput>>,
     pub depends_on_task_ids: Option<Vec<String>>,
     pub metadata: Option<serde_json::Value>,
+    pub space_id: Option<String>,
 }
 
 /// Body of `PATCH /api/plans/{id}/tasks/{taskId}` (`tasks.ts:138-145`).
@@ -172,6 +180,8 @@ pub struct UpdateTaskBody {
     pub acceptance_criteria: Option<Vec<AcceptanceCriterionEntry>>,
     pub status: Option<String>,
     pub metadata: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub space_id: Option<Option<String>>,
 }
 
 /// Body of `POST /api/plans/{id}/tasks/reorder` (`tasks.ts:178`).
@@ -336,6 +346,7 @@ pub struct TaskDetail {
     pub acceptance_criteria: Vec<AcceptanceCriterion>,
     pub status: String,
     pub order: i32,
+    pub space_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: fubbik_db::timestamp::UtcTimestamp,
     #[schema(value_type = chrono::NaiveDateTime)]

@@ -126,7 +126,20 @@ pub async fn merge_feature(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<MessageResponse>> {
-    service::merge_feature(&state.pool, &id, &user.id).await?;
+    let changed = service::merge_feature(&state.pool, &id, &user.id).await?;
+    // Same detached, failure-tolerant re-enrich a chunk edit triggers.
+    for chunk_id in changed {
+        let pool = state.pool.clone();
+        let ai = state.ai.clone();
+        let user_id = user.id.clone();
+        state.background.spawn(async move {
+            if let Err(err) =
+                crate::enrich::service::enrich_chunk(&pool, &ai, &user_id, &chunk_id).await
+            {
+                tracing::error!("[enrich] failed to re-enrich merged chunk {chunk_id}: {err}");
+            }
+        });
+    }
     Ok(Json(MessageResponse {
         message: "Feature merged".to_string(),
     }))

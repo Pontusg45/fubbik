@@ -42,6 +42,9 @@ pub fn parse_max_tokens(raw: Option<&str>) -> usize {
 #[serde(rename_all = "camelCase")]
 pub struct ForPlanQuery {
     pub plan_id: String,
+    /// Scope to one task: its chunks first, limited to the task's space (else
+    /// the plan's space, else the plan's workspace's spaces).
+    pub task_id: Option<String>,
     pub max_tokens: Option<String>,
     pub format: Option<ContextFormat>,
 }

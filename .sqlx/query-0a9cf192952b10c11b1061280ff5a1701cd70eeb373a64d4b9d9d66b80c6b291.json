@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE plan SET\n                 title = COALESCE($3, title),\n                 description = COALESCE($4, description),\n                 status = COALESCE($5, status),\n                 updated_at = now()\n               WHERE id = $1 AND user_id = $2\n               RETURNING id, title, description, status, user_id, space_id,\n                         created_at AS \"created_at: UtcTimestamp\",\n                         updated_at AS \"updated_at: UtcTimestamp\",\n                         completed_at AS \"completed_at: UtcTimestamp\",\n                         metadata AS \"metadata: Json<serde_json::Value>\"",
+  "query": "SELECT id, title, description, status, user_id, space_id, workspace_id,\n                      created_at AS \"created_at: UtcTimestamp\",\n                      updated_at AS \"updated_at: UtcTimestamp\",\n                      completed_at AS \"completed_at: UtcTimestamp\",\n                      metadata AS \"metadata: Json<serde_json::Value>\"\n               FROM plan WHERE id = $1 AND user_id = $2",
   "describe": {
     "columns": [
       {
@@ -35,30 +35,32 @@
       },
       {
         "ordinal": 6,
+        "name": "workspace_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
         "name": "created_at: UtcTimestamp",
         "type_info": "Timestamp"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "updated_at: UtcTimestamp",
         "type_info": "Timestamp"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "completed_at: UtcTimestamp",
         "type_info": "Timestamp"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "metadata: Json<serde_json::Value>",
         "type_info": "Jsonb"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Text",
-        "Text",
         "Text",
         "Text"
       ]
@@ -70,11 +72,12 @@
       false,
       false,
       true,
+      true,
       false,
       false,
       true,
       false
     ]
   },
-  "hash": "e2dab88303f72b0ee3417004ef1cb7478a0daab58b55c20babe584eb02b54a5c"
+  "hash": "0a9cf192952b10c11b1061280ff5a1701cd70eeb373a64d4b9d9d66b80c6b291"
 }

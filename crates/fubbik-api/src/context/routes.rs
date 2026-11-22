@@ -14,12 +14,14 @@ use fubbik_core::format::format_structured;
 use fubbik_core::score::budget_chunks;
 
 use super::dto::{AboutQuery, ContextResponse, ForFilesQuery, ForPlanQuery, parse_max_tokens};
-use super::resolvers::{resolve_for_concept, resolve_for_files, resolve_for_plan};
-use super::service::enrich_chunks;
+use super::resolvers::{
+    resolve_for_concept, resolve_for_files, resolve_for_plan, resolve_for_task,
+};
+use super::service::enrich_chunks_on_branch;
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::Query;
+use crate::extract::{Query, RequestBranch};
 use fubbik_core::error::AppError;
 
 /// The `fubbik.toml` `overlays` switch, passed to `enrich_chunks`.
@@ -38,13 +40,24 @@ fn overlays_on(state: &AppState) -> bool {
 pub async fn for_plan(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    RequestBranch(branch): RequestBranch,
     Query(query): Query<ForPlanQuery>,
 ) -> ApiResult<axum::Json<ContextResponse>> {
     let max_tokens = parse_max_tokens(query.max_tokens.as_deref());
     let format = query.format.unwrap_or_default();
 
-    let ids = resolve_for_plan(&state.pool, &user.id, &query.plan_id).await?;
-    let chunks = enrich_chunks(&state.pool, &user.id, &ids, overlays_on(&state)).await?;
+    let ids = match query.task_id.as_deref() {
+        Some(task_id) => resolve_for_task(&state.pool, &user.id, &query.plan_id, task_id).await?,
+        None => resolve_for_plan(&state.pool, &user.id, &query.plan_id).await?,
+    };
+    let chunks = enrich_chunks_on_branch(
+        &state.pool,
+        &user.id,
+        &ids,
+        overlays_on(&state),
+        branch.as_deref(),
+    )
+    .await?;
     let structured = budget_and_format(chunks, max_tokens);
     Ok(axum::Json(ContextResponse::from_structured(
         structured, format,
@@ -57,6 +70,7 @@ pub async fn for_plan(
 pub async fn about(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    RequestBranch(branch): RequestBranch,
     Query(query): Query<AboutQuery>,
 ) -> ApiResult<axum::Json<ContextResponse>> {
     // Matches Node's `if (!ctx.query.q)` exactly (`context/routes.ts:62-64`):
@@ -78,7 +92,14 @@ pub async fn about(
         query.space_id.as_deref(),
     )
     .await?;
-    let chunks = enrich_chunks(&state.pool, &user.id, &ids, overlays_on(&state)).await?;
+    let chunks = enrich_chunks_on_branch(
+        &state.pool,
+        &user.id,
+        &ids,
+        overlays_on(&state),
+        branch.as_deref(),
+    )
+    .await?;
     let structured = budget_and_format(chunks, max_tokens);
     Ok(axum::Json(ContextResponse::from_structured(
         structured, format,
@@ -91,6 +112,7 @@ pub async fn about(
 pub async fn for_files(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    RequestBranch(branch): RequestBranch,
     Query(query): Query<ForFilesQuery>,
 ) -> ApiResult<axum::Json<ContextResponse>> {
     let paths: Vec<String> = query
@@ -116,7 +138,14 @@ pub async fn for_files(
         query.space_id.as_deref(),
     )
     .await?;
-    let chunks = enrich_chunks(&state.pool, &user.id, &ids, overlays_on(&state)).await?;
+    let chunks = enrich_chunks_on_branch(
+        &state.pool,
+        &user.id,
+        &ids,
+        overlays_on(&state),
+        branch.as_deref(),
+    )
+    .await?;
     let structured = budget_and_format(chunks, max_tokens);
     Ok(axum::Json(ContextResponse::from_structured(
         structured, format,

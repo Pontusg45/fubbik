@@ -64,6 +64,7 @@ pub struct Plan {
     pub status: String,
     pub user_id: String,
     pub space_id: Option<String>,
+    pub workspace_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: UtcTimestamp,
     #[schema(value_type = chrono::NaiveDateTime)]
@@ -82,7 +83,7 @@ pub struct Plan {
 // named `created_at`. `FromRow` decodes each column into its declared Rust
 // field type directly (`UtcTimestamp`, `Json<serde_json::Value>`) with no
 // annotation needed — same pattern as `chunk::list`'s `QueryBuilder` query.
-const PLAN_COLUMNS: &str = "id, title, description, status, user_id, space_id, created_at, updated_at, completed_at, metadata";
+const PLAN_COLUMNS: &str = "id, title, description, status, user_id, space_id, workspace_id, created_at, updated_at, completed_at, metadata";
 
 pub async fn create<'e, E: sqlx::PgExecutor<'e>>(
     executor: E,
@@ -96,7 +97,7 @@ pub async fn create<'e, E: sqlx::PgExecutor<'e>>(
         Plan,
         r#"INSERT INTO plan (id, title, description, user_id, space_id)
            VALUES ($1, $2, $3, $4, $5)
-           RETURNING id, title, description, status, user_id, space_id,
+           RETURNING id, title, description, status, user_id, space_id, workspace_id,
                      created_at AS "created_at: UtcTimestamp",
                      updated_at AS "updated_at: UtcTimestamp",
                      completed_at AS "completed_at: UtcTimestamp",
@@ -122,7 +123,7 @@ pub async fn create<'e, E: sqlx::PgExecutor<'e>>(
 pub async fn find_by_id(pool: &PgPool, user_id: &str, id: &str) -> AppResult<Option<Plan>> {
     let p = sqlx::query_as!(
         Plan,
-        r#"SELECT id, title, description, status, user_id, space_id,
+        r#"SELECT id, title, description, status, user_id, space_id, workspace_id,
                   created_at AS "created_at: UtcTimestamp",
                   updated_at AS "updated_at: UtcTimestamp",
                   completed_at AS "completed_at: UtcTimestamp",
@@ -141,7 +142,9 @@ pub async fn find_by_id(pool: &PgPool, user_id: &str, id: &str) -> AppResult<Opt
 /// is always the mandatory first SQL parameter here, never optional.
 #[derive(Debug, Default)]
 pub struct ListFilter {
+    /// Matches plans in this space or in a workspace containing it.
     pub space_id: Option<String>,
+    pub workspace_id: Option<String>,
     pub status: Option<String>,
     /// Restrict results to plans created through the standalone task queue.
     pub task_queue_only: bool,
@@ -169,7 +172,16 @@ pub async fn list(pool: &PgPool, user_id: &str, filter: ListFilter) -> AppResult
     qb.push(" WHERE user_id = ").push_bind(user_id.to_string());
 
     if let Some(space_id) = &filter.space_id {
-        qb.push(" AND space_id = ").push_bind(space_id.clone());
+        // A plan matches a space directly, or through its workspace.
+        qb.push(" AND (space_id = ")
+            .push_bind(space_id.clone())
+            .push(" OR workspace_id IN (SELECT workspace_id FROM workspace_space WHERE space_id = ")
+            .push_bind(space_id.clone())
+            .push("))");
+    }
+    if let Some(workspace_id) = &filter.workspace_id {
+        qb.push(" AND workspace_id = ")
+            .push_bind(workspace_id.clone());
     }
     if let Some(status) = &filter.status {
         qb.push(" AND status = ").push_bind(status.clone());
@@ -227,7 +239,7 @@ pub async fn update(
                  status = COALESCE($5, status),
                  updated_at = now()
                WHERE id = $1 AND user_id = $2
-               RETURNING id, title, description, status, user_id, space_id,
+               RETURNING id, title, description, status, user_id, space_id, workspace_id,
                          created_at AS "created_at: UtcTimestamp",
                          updated_at AS "updated_at: UtcTimestamp",
                          completed_at AS "completed_at: UtcTimestamp",
@@ -243,7 +255,7 @@ pub async fn update(
     } else {
         sqlx::query_as!(
             Plan,
-            r#"SELECT id, title, description, status, user_id, space_id,
+            r#"SELECT id, title, description, status, user_id, space_id, workspace_id,
                       created_at AS "created_at: UtcTimestamp",
                       updated_at AS "updated_at: UtcTimestamp",
                       completed_at AS "completed_at: UtcTimestamp",
@@ -316,7 +328,7 @@ pub async fn duplicate(pool: &PgPool, user_id: &str, source_id: &str) -> AppResu
 
     let source = sqlx::query_as!(
         Plan,
-        r#"SELECT id, title, description, status, user_id, space_id,
+        r#"SELECT id, title, description, status, user_id, space_id, workspace_id,
                   created_at AS "created_at: UtcTimestamp",
                   updated_at AS "updated_at: UtcTimestamp",
                   completed_at AS "completed_at: UtcTimestamp",
@@ -337,9 +349,9 @@ pub async fn duplicate(pool: &PgPool, user_id: &str, source_id: &str) -> AppResu
     let new_title = format!("{} (copy)", source.title);
     let new_plan = sqlx::query_as!(
         Plan,
-        r#"INSERT INTO plan (id, title, description, status, user_id, space_id, metadata)
-           VALUES ($1, $2, $3, 'draft', $4, $5, $6)
-           RETURNING id, title, description, status, user_id, space_id,
+        r#"INSERT INTO plan (id, title, description, status, user_id, space_id, workspace_id, metadata)
+           VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7)
+           RETURNING id, title, description, status, user_id, space_id, workspace_id,
                      created_at AS "created_at: UtcTimestamp",
                      updated_at AS "updated_at: UtcTimestamp",
                      completed_at AS "completed_at: UtcTimestamp",
@@ -349,6 +361,7 @@ pub async fn duplicate(pool: &PgPool, user_id: &str, source_id: &str) -> AppResu
         source.description,
         source.user_id,
         source.space_id,
+        source.workspace_id,
         source.metadata as Json<serde_json::Value>
     )
     .fetch_one(&mut *tx)
@@ -404,7 +417,7 @@ pub async fn duplicate(pool: &PgPool, user_id: &str, source_id: &str) -> AppResu
     // Status is reset to "pending", matching Node's `status: "pending" as
     // PlanTaskStatus` (`plan.ts:241`) regardless of the source task's status.
     let source_tasks = sqlx::query!(
-        r#"SELECT id, title, description, acceptance_criteria, "order", metadata
+        r#"SELECT id, title, description, acceptance_criteria, "order", metadata, space_id
            FROM plan_task WHERE plan_id = $1"#,
         source_id
     )
@@ -418,15 +431,16 @@ pub async fn duplicate(pool: &PgPool, user_id: &str, source_id: &str) -> AppResu
         let new_task_id = &task_id_map[&t.id];
         sqlx::query!(
             r#"INSERT INTO plan_task
-                 (id, plan_id, title, description, acceptance_criteria, status, "order", metadata)
-               VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)"#,
+                 (id, plan_id, title, description, acceptance_criteria, status, "order", metadata, space_id)
+               VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, $8)"#,
             new_task_id,
             new_plan_id,
             t.title,
             t.description,
             t.acceptance_criteria,
             t.order,
-            t.metadata
+            t.metadata,
+            t.space_id
         )
         .execute(&mut *tx)
         .await?;
@@ -513,6 +527,7 @@ pub struct PlanListRow {
     pub status: String,
     pub user_id: String,
     pub space_id: Option<String>,
+    pub workspace_id: Option<String>,
     #[schema(value_type = chrono::NaiveDateTime)]
     pub created_at: UtcTimestamp,
     #[schema(value_type = chrono::NaiveDateTime)]
@@ -537,6 +552,7 @@ struct RollupRow {
     status: String,
     user_id: String,
     space_id: Option<String>,
+    workspace_id: Option<String>,
     created_at: UtcTimestamp,
     updated_at: UtcTimestamp,
     completed_at: Option<UtcTimestamp>,
@@ -563,7 +579,7 @@ pub async fn list_with_rollups(
     filter: ListFilter,
 ) -> AppResult<Vec<PlanListRow>> {
     let mut qb = sqlx::QueryBuilder::new(
-        "SELECT p.id, p.title, p.description, p.status, p.user_id, p.space_id, \
+        "SELECT p.id, p.title, p.description, p.status, p.user_id, p.space_id, p.workspace_id, \
          p.created_at, p.updated_at, p.completed_at, p.metadata, \
          s.name AS codebase_name, \
          COUNT(pt.id) AS task_total, \
@@ -577,7 +593,18 @@ pub async fn list_with_rollups(
         .push_bind(user_id.to_string());
 
     if let Some(space_id) = &filter.space_id {
-        qb.push(" AND p.space_id = ").push_bind(space_id.clone());
+        // A plan matches a space directly, or through its workspace.
+        qb.push(" AND (p.space_id = ")
+            .push_bind(space_id.clone())
+            .push(
+                " OR p.workspace_id IN (SELECT workspace_id FROM workspace_space WHERE space_id = ",
+            )
+            .push_bind(space_id.clone())
+            .push("))");
+    }
+    if let Some(workspace_id) = &filter.workspace_id {
+        qb.push(" AND p.workspace_id = ")
+            .push_bind(workspace_id.clone());
     }
     if let Some(status) = &filter.status {
         qb.push(" AND p.status = ").push_bind(status.clone());
@@ -634,6 +661,7 @@ pub async fn list_with_rollups(
                 status: r.status,
                 user_id: r.user_id,
                 space_id: r.space_id,
+                workspace_id: r.workspace_id,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
                 completed_at: r.completed_at,
@@ -686,6 +714,7 @@ pub async fn apply_patch<'e, E: sqlx::PgExecutor<'e>>(
     description: Option<Option<&str>>,
     status: Option<&str>,
     space_id: Option<Option<&str>>,
+    workspace_id: Option<Option<&str>>,
     metadata: Option<serde_json::Value>,
     completed_at: CompletedAtPatch,
 ) -> AppResult<Option<Plan>> {
@@ -694,6 +723,10 @@ pub async fn apply_patch<'e, E: sqlx::PgExecutor<'e>>(
         None => (false, None),
     };
     let (space_set, space_val) = match space_id {
+        Some(v) => (true, v),
+        None => (false, None),
+    };
+    let (ws_set, ws_val) = match workspace_id {
         Some(v) => (true, v),
         None => (false, None),
     };
@@ -707,6 +740,7 @@ pub async fn apply_patch<'e, E: sqlx::PgExecutor<'e>>(
         || desc_set
         || status.is_some()
         || space_set
+        || ws_set
         || metadata.is_some()
         || completed_set;
 
@@ -718,14 +752,15 @@ pub async fn apply_patch<'e, E: sqlx::PgExecutor<'e>>(
                  description = CASE WHEN $4::bool THEN $5 ELSE description END,
                  status = COALESCE($6, status),
                  space_id = CASE WHEN $7::bool THEN $8 ELSE space_id END,
-                 metadata = COALESCE($9, metadata),
+                 workspace_id = CASE WHEN $9::bool THEN $10 ELSE workspace_id END,
+                 metadata = COALESCE($11, metadata),
                  completed_at = CASE
-                   WHEN $10::bool THEN (CASE WHEN $11::bool THEN NULL::timestamp ELSE now() END)
+                   WHEN $12::bool THEN (CASE WHEN $13::bool THEN NULL::timestamp ELSE now() END)
                    ELSE completed_at
                  END,
                  updated_at = now()
                WHERE id = $1 AND user_id = $2
-               RETURNING id, title, description, status, user_id, space_id,
+               RETURNING id, title, description, status, user_id, space_id, workspace_id,
                          created_at AS "created_at: UtcTimestamp",
                          updated_at AS "updated_at: UtcTimestamp",
                          completed_at AS "completed_at: UtcTimestamp",
@@ -738,6 +773,8 @@ pub async fn apply_patch<'e, E: sqlx::PgExecutor<'e>>(
             status,
             space_set,
             space_val,
+            ws_set,
+            ws_val,
             metadata,
             completed_set,
             completed_clear
@@ -747,7 +784,7 @@ pub async fn apply_patch<'e, E: sqlx::PgExecutor<'e>>(
     } else {
         sqlx::query_as!(
             Plan,
-            r#"SELECT id, title, description, status, user_id, space_id,
+            r#"SELECT id, title, description, status, user_id, space_id, workspace_id,
                       created_at AS "created_at: UtcTimestamp",
                       updated_at AS "updated_at: UtcTimestamp",
                       completed_at AS "completed_at: UtcTimestamp",

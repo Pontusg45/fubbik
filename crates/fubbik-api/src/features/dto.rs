@@ -20,6 +20,8 @@ pub struct ListFeaturesQuery {
     pub space_id: Option<String>,
     pub status: Option<String>,
     pub search: Option<String>,
+    /// Only features bound to this git branch.
+    pub branch: Option<String>,
 }
 
 /// Body of `POST /features` (`legacy/api/src/features/routes.ts:44-50`).
@@ -39,6 +41,11 @@ pub struct CreateFeatureBody {
     pub priority: Option<i32>,
     pub color: Option<String>,
     pub space_ids: Option<Vec<String>>,
+    /// Bind the feature to `(boundSpaceId, branch)` — a branch overlay. Both
+    /// must be given together; at most one open (inactive/active) overlay
+    /// exists per space and branch (409 otherwise).
+    pub branch: Option<String>,
+    pub bound_space_id: Option<String>,
 }
 
 /// The three statuses a client may PATCH onto a feature
@@ -85,6 +92,12 @@ pub struct UpdateFeatureBody {
     #[serde(default, deserialize_with = "deserialize_some")]
     pub color: Option<Option<String>>,
     pub space_ids: Option<Vec<String>>,
+    /// Rebind to `(boundSpaceId, branch)`; both must be sent together. Send
+    /// both as `null` to unbind. Omit both to leave the binding alone.
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub branch: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub bound_space_id: Option<Option<String>>,
 }
 
 fn deserialize_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>

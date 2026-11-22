@@ -7,7 +7,8 @@ async fn plan_task_creation_uses_the_nested_plan_endpoint() {
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/api/plans/plan-1/tasks"))
         .and(wiremock::matchers::body_json(serde_json::json!({
-            "title": "Port MCP", "description": "Replace the TypeScript process"
+            "title": "Port MCP", "description": "Replace the TypeScript process",
+            "spaceId": "space-1"
         })))
         .respond_with(
             wiremock::ResponseTemplate::new(201).set_body_json(serde_json::json!({
@@ -20,7 +21,12 @@ async fn plan_task_creation_uses_the_nested_plan_endpoint() {
 
     // When
     let task = Client::new(server.uri())
-        .create_plan_task("plan-1", "Port MCP", Some("Replace the TypeScript process"))
+        .create_plan_task(
+            "plan-1",
+            "Port MCP",
+            Some("Replace the TypeScript process"),
+            Some("space-1"),
+        )
         .await
         .unwrap();
 

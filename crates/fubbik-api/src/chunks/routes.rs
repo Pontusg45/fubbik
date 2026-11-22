@@ -24,6 +24,7 @@ use crate::error::ApiResult;
 // function signature below — see the comment on `ListChunksQuery`.
 use crate::extract::Json as ReqJson;
 use crate::extract::Query;
+use crate::extract::{AgentAttribution, RequestBranch};
 
 #[utoipa::path(
     get, path = "/api/chunks", params(ListChunksQuery),
@@ -49,11 +50,12 @@ pub async fn list_chunks(
 pub async fn create_chunk(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    AgentAttribution(attribution): AgentAttribution,
     ReqJson(body): ReqJson<CreateChunkBody>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Chunk>)> {
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(service::create(&state.pool, &user.id, body).await?),
+        Json(service::create(&state.pool, &user.id, body, &attribution).await?),
     ))
 }
 
@@ -68,6 +70,7 @@ pub async fn create_chunk(
 pub async fn get_chunk(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    RequestBranch(branch): RequestBranch,
     Path(id): Path<String>,
 ) -> ApiResult<Json<ChunkDetail>> {
     // With `overlays = false` in `fubbik.toml` the user's active-feature
@@ -77,19 +80,48 @@ pub async fn get_chunk(
     } else {
         Vec::new()
     };
+    // `X-Fubbik-Branch` only matters with overlays on.
+    let branch = branch.filter(|_| state.features.enabled(fubbik_config::Feature::Overlays));
     Ok(Json(
-        service::get_detail(&state.pool, &user.id, &id, &active).await?,
+        service::get_detail(&state.pool, &user.id, &id, &active, branch.as_deref()).await?,
     ))
 }
 
 #[utoipa::path(patch, path = "/api/chunks/{id}", request_body = UpdateChunkBody,
-    params(("id" = String, Path,)), responses((status = 200, body = Chunk), (status = 404)))]
+    params(("id" = String, Path,)), responses((status = 200, body = Chunk), (status = 404), (status = 409)))]
 pub async fn update_chunk(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
+    AgentAttribution(attribution): AgentAttribution,
+    RequestBranch(branch): RequestBranch,
     ReqJson(body): ReqJson<UpdateChunkBody>,
-) -> ApiResult<Json<Chunk>> {
+) -> ApiResult<Json<serde_json::Value>> {
+    // Branch overlay: with `overlays` on and `X-Fubbik-Branch` bound to an
+    // open feature for a space this chunk is in, the edit goes into that
+    // feature's delta. The base chunk is not touched and nothing is
+    // re-enriched. The response is the overlaid chunk plus
+    // `writtenToFeature: { id, name, branch }`.
+    if let Some(branch) = branch
+        .as_deref()
+        .filter(|_| state.features.enabled(fubbik_config::Feature::Overlays))
+        && let Some(written) =
+            service::update_on_branch(&state.pool, &user.id, &id, branch, &body).await?
+    {
+        let mut chunk = written.chunk;
+        if let Some(obj) = chunk.as_object_mut() {
+            obj.insert(
+                "writtenToFeature".into(),
+                serde_json::json!({
+                    "id": written.feature.id,
+                    "name": written.feature.name,
+                    "branch": written.feature.branch,
+                }),
+            );
+        }
+        return Ok(Json(chunk));
+    }
+
     // Node fires this from the service layer (`chunk-mutations.ts:213-217`).
     // Here it lives in the route because `chunks::service::update` takes
     // only a `&PgPool` — threading the Ollama client through every service
@@ -100,7 +132,7 @@ pub async fn update_chunk(
     // Gate captured *before* `body` is moved into `service::update`.
     let should_reenrich = body.title.is_some() || body.content.is_some();
 
-    let updated = service::update(&state.pool, &user.id, &id, body).await?;
+    let updated = service::update(&state.pool, &user.id, &id, body, &attribution).await?;
 
     if should_reenrich {
         // Detached and failure-tolerant: a PATCH must return 200 even when
@@ -156,7 +188,9 @@ pub async fn update_chunk(
         });
     }
 
-    Ok(Json(updated))
+    Ok(Json(serde_json::to_value(&updated).map_err(|e| {
+        fubbik_core::error::AppError::Validation(format!("failed to serialise chunk: {e}"))
+    })?))
 }
 
 #[utoipa::path(delete, path = "/api/chunks/{id}", params(("id" = String, Path,)),
@@ -329,6 +363,7 @@ pub async fn list_updates(
             &user.id,
             &query.tag,
             query.space_id.as_deref(),
+            query.agent.as_deref(),
         )
         .await?,
     }))

@@ -240,6 +240,7 @@ pub async fn generate_claude_md(
         user_id,
         plan::ListFilter {
             space_id: params.space_id.map(str::to_string),
+            workspace_id: None,
             status: Some("in_progress".to_string()),
             task_queue_only: false,
             requirement_id: None,

@@ -10,6 +10,7 @@ import { useApiMutation } from "@/hooks/use-api-mutation";
 import { api } from "@/utils/api";
 
 import { PlanStatusPill, type PlanStatusValue } from "./plan-status-pill";
+import { useWorkspaceNames } from "./use-scope-names";
 
 const ALL_STATUSES: PlanStatusValue[] = ["draft", "analyzing", "ready", "in_progress", "completed", "archived"];
 
@@ -23,7 +24,7 @@ const STATUS_LABEL: Record<PlanStatusValue, string> = {
 };
 
 export interface PlanDetailHeaderProps {
-    plan: { id: string; title: string; status: PlanStatusValue; updatedAt: string };
+    plan: { id: string; title: string; status: PlanStatusValue; updatedAt: string; workspaceId?: string | null };
     taskCount: { done: number; total: number };
     onUpdate: () => void;
 }
@@ -32,6 +33,7 @@ export function PlanDetailHeader({ plan, taskCount, onUpdate }: PlanDetailHeader
     const navigate = useNavigate();
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [copiedUrl, setCopiedUrl] = useState(false);
+    const workspaceNames = useWorkspaceNames();
 
     const updateMutation = useApiMutation({
         mutationFn: async (patch: Record<string, unknown>) => await api.api.plans({ id: plan.id }).patch(patch),
@@ -105,6 +107,14 @@ export function PlanDetailHeader({ plan, taskCount, onUpdate }: PlanDetailHeader
                         <div className="bg-muted h-1 max-w-[120px] flex-1 overflow-hidden rounded">
                             <div className="h-full bg-emerald-500" style={{ width: `${progressPct}%` }} />
                         </div>
+                        {plan.workspaceId && (
+                            <>
+                                <span>•</span>
+                                <span title="Workspace this plan spans">
+                                    Workspace: {workspaceNames.get(plan.workspaceId) ?? plan.workspaceId}
+                                </span>
+                            </>
+                        )}
                         <span>•</span>
                         <span>Updated {new Date(plan.updatedAt).toLocaleDateString()}</span>
                     </div>

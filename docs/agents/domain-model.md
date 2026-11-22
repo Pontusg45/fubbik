@@ -50,11 +50,15 @@ by the `core` seed module (`crates/fubbik-db/src/seed/core-catalog.json`) and ar
 The central unit of work. Each plan holds a description, linked requirements, structured analyze fields, and enriched tasks.
 
 - `plan` table: `title`, `description` (markdown), `status` (`draft | analyzing | ready | in_progress | completed | archived` — labels only,
-  ungated), `userId`, `spaceId`, `completedAt`
+  ungated), `userId`, `spaceId`, optional `workspaceId` (FK, `ON DELETE SET NULL`; a plan spanning several projects), `completedAt`
 - `plan_requirement` — many-to-many link to existing `requirement` entities at the plan level
 - `plan_analyze_item` — discriminated table holding five kinds: `chunk`, `file`, `risk`, `assumption`, `question`, each with kind-specific
   metadata (severity for risks, verified flag for assumptions, answer for questions, line range for files)
-- `plan_task` — enriched tasks with `title`, `description`, `acceptanceCriteria` (JSONB string array), `status`
+- `plan_task` — enriched tasks with `title`, `description`, `acceptanceCriteria` (JSONB string array), `status`, optional `spaceId` (FK,
+  `ON DELETE SET NULL`: the project the task touches). The service 404s a `workspaceId`/`spaceId` the caller does not own; `null` clears
+- Plan list: `spaceId` matches plans in that space or in a workspace containing it; `workspaceId` matches only that workspace's plans.
+  Task context (`GET /api/context/for-plan?taskId=`, MCP `get_context_for_task`) lists the task's chunks first and keeps only chunks in
+  the task's space, else the plan's space, else the workspace's spaces (chunks in no space are always kept; no scope = no filtering)
 - `plan_task_chunk` — many-to-many linking tasks to multiple chunks with a relation (`context | created | modified`)
 - `plan_task_dependency` — task dependencies; marking a task `done` auto-unblocks dependents in `blocked` state
 - Web UI: `/plans` list, `/plans/new` (simple form), `/plans/:id` (sticky header + four sections: description, requirements, analyze, tasks)
@@ -68,8 +72,12 @@ Plans are also durable coordination boards for root agents and sub-agents:
 - `plan_task_claim` stores exclusive expiring leases over existing `plan_task` rows
 - `coordination_entry` is an append-only journal for notes, questions, progress, decisions, handoffs, and artifacts
 - Rust module: `crates/fubbik-api/src/coordination/` with persistence in `crates/fubbik-db/src/repo/coordination.rs`
-- MCP tools: `join_board`, `read_board`, `claim_task`, `update_board_task`, `write_board_entry`, `ack_board`
-- The board persists communication but does not wake agent processes; agents poll or rely on their host for live delivery
+- MCP tools: `join_board`, `read_board`, `claim_task`, `claim_next_task`, `update_board_task`, `write_board_entry`, `ack_board`, `list_active_runs`
+- `claim_task` refuses done/skipped tasks and tasks with unfinished dependencies (409); `claim_next_task` (`POST /api/plans/{id}/board/claim-next`) claims the lowest-order ready task with `FOR UPDATE SKIP LOCKED`; an optional `spaceId` only considers tasks for that space or with no space (`BoardTask` carries `spaceId`)
+- Board mutations `pg_notify('board_events', plan_id)`; `read_board` with `waitSeconds` (max 50) long-polls on a per-process shared `PgListener` (`repo/board_events.rs`). The board still does not wake agent processes: agents block in `read_board` or re-read
+- A background reaper (`coordination/reaper.rs`, only when `coordination` is on) marks `active` runs with no heartbeat for 30 min and no live claim as `abandoned` and writes a `system` entry; claim/renew/entries/transitions/ack/`join_run` refresh `last_heartbeat_at`, and `join_run` on the same `externalKey` revives an abandoned run
+- `GET /api/board/active?spaceId=` lists active runs across plans with live claims and unanswered `question` counts
+- Protocol for agents: `agents/skills/fubbik-board/SKILL.md`
 
 ### Requirements
 
@@ -123,6 +131,26 @@ fields. Features have a priority (higher wins on same-field conflicts) and can b
   (e.g. `resolve_feature_overlays` in `crates/fubbik-api/src/context/service.rs`)
 - Merge: permanently applies all deltas to base chunks (with version snapshots), sets feature status to `merged`
 - Feature switcher in nav bar alongside space switcher
+- **Branch overlays** (opt-in, `overlays` switch): `feature.branch` + `feature.bound_space_id` (migration 0012; both set or both null;
+  `bound_space_id` is separate from the many-to-many `feature_space`; space delete nulls it) bind a feature to one `(space, git branch)`.
+  Partial unique index: one open (inactive/active) overlay per user, space, branch (409 on a second); merged/archived frees the slot.
+  Create with `POST /api/features {branch, boundSpaceId}` (MCP: `bind_branch_overlay`); `GET /api/features?branch=` filters; nothing is
+  bound automatically. Requests carry the branch in `X-Fubbik-Branch` (MCP detects it from cwd, `--branch`/`FUBBIK_BRANCH` overrides,
+  `whoami` reports it; extractor `RequestBranch`, never rejects).
+  - Applies to a chunk when the overlay is open and the chunk belongs to `bound_space_id` (an explicit `spaceId` param only affects which
+    chunks a query returns, not matching). If several match, highest feature priority.
+  - Reads: `GET /api/chunks/{id}` and the context pipeline (`/api/context/*`, `for-file`; `enrich_chunks_on_branch`) apply the branch
+    overlay's deltas after the globally active features, so it wins. List/search/export do not apply overlays today and still don't.
+  - Writes: `PATCH /api/chunks/{id}` on a bound branch merges title/content/type/rationale/alternatives/consequences/summary into the
+    feature's delta; base chunk, version history and re-enrichment are untouched. Other fields (tags, spaceIds, aliases, ...) are 400.
+    Response is the overlaid chunk plus `writtenToFeature {id,name,branch}`. The delta read-merge-upsert runs in one transaction under the
+    base chunk's row lock, so concurrent branch PATCHes serialize. `chunk_feature_delta.version` (migration 0012, 1 on insert, +1 per
+    overlay write) counts overlay writes; on a branch the chunk's **branch version** is `base version + overlay delta version` (delta
+    version 0 while no delta exists). `GET /api/chunks/{id}` with the branch header reports it as `version`, and `expectedVersion` on a
+    branch PATCH is checked against it (moves on base edits and overlay writes). Agent attribution (`X-Fubbik-Agent`) is not stored for
+    overlay writes (the delta has no column for it). Merging a feature re-enriches merged chunks whose title/content changed.
+    `POST /api/chunks` stays a base write. Without a matching overlay (or with `overlays` off) behaviour is unchanged.
+  - Landing the branch: merge the feature (`POST /api/features/{id}/merge`) to apply the deltas to the base chunks.
 - `/features` management page with create, merge, archive, delete actions
 
 ### Staleness Detection
