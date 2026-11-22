@@ -680,6 +680,7 @@ fn run_backend(
                 better_auth_secret: secret.clone(),
                 implicit_dev_session: true,
                 features: fubbik_config::Features::default(),
+                agent_profiles: fubbik_config::AgentProfiles::default().with_builtin_default(),
                 ai: fubbik_ai::OllamaClient::from_env(),
                 cors_origins: fubbik_api::server::parse_cors_origins(&format!(
                     "http://localhost:3001,http://{}",

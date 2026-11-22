@@ -82,6 +82,26 @@
         }
       }
     },
+    "/api/agent-profiles": {
+      "get": {
+        "tags": [
+          "crate::agent_profiles"
+        ],
+        "operationId": "list_agent_profiles",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfilesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ai/generate": {
       "post": {
         "tags": [
@@ -11323,6 +11343,60 @@
         "properties": {
           "dependsOnTaskId": {
             "type": "string"
+          }
+        }
+      },
+      "AgentProfile": {
+        "type": "object",
+        "required": [
+          "name",
+          "command",
+          "strengths",
+          "cost",
+          "maxParallel"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "cost": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maxParallel": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "strengths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AgentProfilesResponse": {
+        "type": "object",
+        "required": [
+          "profiles"
+        ],
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentProfile"
+            }
           }
         }
       },

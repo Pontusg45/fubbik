@@ -15,6 +15,7 @@ fn state(pool: sqlx::PgPool) -> fubbik_api::AppState {
         ai: fubbik_ai::OllamaClient::new("http://127.0.0.1:1"),
         rate_limiter: Default::default(),
         features: Default::default(),
+        agent_profiles: Default::default(),
         background: Default::default(),
     }
 }
@@ -322,6 +323,7 @@ async fn overlays_switch_off_ignores_the_branch_header(pool: sqlx::PgPool) {
         .features;
     let off = fubbik_api::router(fubbik_api::AppState {
         features,
+        agent_profiles: Default::default(),
         ..state(pool)
     });
     let path = format!("/api/chunks/{}", f.chunk);

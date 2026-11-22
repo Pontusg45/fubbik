@@ -193,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
                     better_auth_secret,
                     implicit_dev_session,
                     features: config.features,
+                    agent_profiles: config.agents.with_builtin_default(),
                     ai: fubbik_ai::OllamaClient::from_env(),
                     cors_origins: fubbik_api::server::parse_cors_origins(&cors_origin_env),
                     web_assets,

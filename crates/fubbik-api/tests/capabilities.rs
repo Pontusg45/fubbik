@@ -21,6 +21,7 @@ fn app(features: fubbik_config::Features) -> axum::Router {
         rate_limiter: Default::default(),
         background: Default::default(),
         features,
+        agent_profiles: Default::default(),
     })
 }
 

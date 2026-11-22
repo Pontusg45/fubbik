@@ -1330,8 +1330,8 @@ mod tests {
         let count = names.len();
         names.sort_unstable();
         names.dedup();
-        // Then all fifty-seven tools are unique and expose object schemas
-        assert_eq!(count, 57);
+        // Then all fifty-eight tools are unique and expose object schemas
+        assert_eq!(count, 58);
         assert_eq!(names.len(), count);
         assert!(
             catalog
@@ -1818,6 +1818,28 @@ mod scope_tests {
             }))
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn list_agent_profiles_calls_the_api() {
+        let api = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/agent-profiles"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"profiles":[
+                {"name":"sonnet","command":"x {prompt_file}","description":null,"strengths":["implement"],"cost":1,"maxParallel":3}
+            ]})))
+            .expect(1)
+            .mount(&api)
+            .await;
+        let server = Server::new(api.uri());
+
+        let result = call(&server, "list_agent_profiles", json!({})).await;
+
+        assert_eq!(result["result"]["isError"], false);
+        assert_eq!(
+            result["result"]["structuredContent"]["profiles"][0]["name"],
+            "sonnet"
+        );
     }
 
     #[tokio::test]

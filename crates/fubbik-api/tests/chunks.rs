@@ -11,6 +11,7 @@ fn dev_state(pool: sqlx::PgPool) -> fubbik_api::AppState {
         ai: fubbik_ai::OllamaClient::new("http://127.0.0.1:1"),
         rate_limiter: Default::default(),
         features: Default::default(),
+        agent_profiles: Default::default(),
         background: Default::default(),
     }
 }
@@ -144,6 +145,7 @@ async fn unauthenticated_request_is_401(pool: sqlx::PgPool) {
         ai: fubbik_ai::OllamaClient::new("http://127.0.0.1:1"),
         rate_limiter: Default::default(),
         features: Default::default(),
+        agent_profiles: Default::default(),
         background: Default::default(),
     });
 

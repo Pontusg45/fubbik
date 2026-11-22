@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod agent_profiles;
 pub mod ai;
 pub mod api_docs;
 pub mod assets;
@@ -76,6 +77,8 @@ pub struct AppState {
     /// `router()` mounts a group's routes only when its feature is on, and
     /// `GET /api/capabilities` reports the same set to clients.
     pub features: fubbik_config::Features,
+    /// The `fubbik.toml` `[agents.*]` profiles, read once at startup.
+    pub agent_profiles: fubbik_config::AgentProfiles,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -138,7 +141,9 @@ pub fn router(state: AppState) -> Router {
         app = app.merge(matrices::routes::router());
     }
     if switches.enabled(Feature::Coordination) {
-        app = app.merge(coordination::routes::router());
+        app = app
+            .merge(coordination::routes::router())
+            .merge(agent_profiles::router());
     }
     if switches.enabled(Feature::LearningPaths) {
         app = app.merge(learning_paths::routes::router());

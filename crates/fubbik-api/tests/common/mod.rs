@@ -37,6 +37,7 @@ impl TestApp {
             ai,
             rate_limiter: Default::default(),
             features: Default::default(),
+            agent_profiles: Default::default(),
             background: Default::default(),
         };
         Self {

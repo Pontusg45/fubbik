@@ -27,6 +27,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_agent_profiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/generate": {
         parameters: {
             query?: never;
@@ -3748,6 +3764,19 @@ export interface components {
          */
         AddTaskDependencyBody: {
             dependsOnTaskId: string;
+        };
+        AgentProfile: {
+            command: string;
+            /** Format: int32 */
+            cost: number;
+            description?: string | null;
+            /** Format: int32 */
+            maxParallel: number;
+            name: string;
+            strengths: string[];
+        };
+        AgentProfilesResponse: {
+            profiles: components["schemas"]["AgentProfile"][];
         };
         AgentRun: {
             capabilities: string[];
@@ -8382,6 +8411,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_agent_profiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfilesResponse"];
+                };
             };
         };
     };

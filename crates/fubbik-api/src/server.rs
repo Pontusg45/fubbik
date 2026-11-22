@@ -21,6 +21,7 @@ pub struct ServerOptions {
     /// Serve unauthenticated requests as the dev user.
     pub implicit_dev_session: bool,
     pub features: fubbik_config::Features,
+    pub agent_profiles: fubbik_config::AgentProfiles,
     pub ai: fubbik_ai::OllamaClient,
     /// Browser origins allowed to send credentials.
     pub cors_origins: Vec<HeaderValue>,
@@ -82,6 +83,7 @@ pub async fn serve(
         rate_limiter: Default::default(),
         background: background.clone(),
         features: options.features,
+        agent_profiles: options.agent_profiles,
     };
 
     let cors = CorsLayer::new()

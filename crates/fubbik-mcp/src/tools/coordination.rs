@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::api::ApiClient;
 
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 9] = [
     "join_board",
     "read_board",
     "claim_task",
@@ -13,6 +13,7 @@ const NAMES: [&str; 8] = [
     "ack_board",
     "claim_next_task",
     "list_active_runs",
+    "list_agent_profiles",
 ];
 
 pub(crate) fn handles(name: &str) -> bool {
@@ -116,6 +117,7 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
             let active = api.get("/api/board/active", &query).await?;
             Ok(text_result(format_active_runs(&active)))
         }
+        "list_agent_profiles" => json_result(api.get("/api/agent-profiles", &[]).await?),
         _ => bail!("unknown coordination tool: {name}"),
     }
 }
@@ -182,6 +184,11 @@ pub(crate) fn definitions() -> Vec<Value> {
             "list_active_runs",
             "List active agent runs across plans (optionally one space) with their live claims and unanswered question counts",
             object(json!({"spaceId":{"type":"string"}}), &[]),
+        ),
+        tool(
+            "list_agent_profiles",
+            "List the agent profiles configured in fubbik.toml (name, strengths, cost, max parallel runs) that tasks can be assigned to",
+            object(json!({}), &[]),
         ),
     ]
 }

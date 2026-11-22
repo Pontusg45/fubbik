@@ -46,7 +46,7 @@ async fn mcp_stdio_handles_requests_errors_and_notifications() {
     assert_eq!(responses[1]["id"], 2);
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        57
+        58
     );
     assert_eq!(responses[2]["id"], 3);
     assert_eq!(responses[2]["error"]["code"], -32601);
@@ -146,7 +146,7 @@ fn mcp_tools_json_uses_the_live_rust_catalog() {
     // Then the complete live tool catalog is returned
     assert!(out.status.success());
     let tools: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(tools.len(), 57);
+    assert_eq!(tools.len(), 58);
     assert!(tools.iter().any(|tool| tool["name"] == "search_chunks"));
     assert!(tools.iter().any(|tool| tool["name"] == "sync_claude_md"));
 }
@@ -367,7 +367,7 @@ fn mcp_serves_initialize_and_tool_catalog_over_stdio() {
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "fubbik");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        57
+        58
     );
 }
 

@@ -96,7 +96,7 @@ impl Features {
 
 /// The top-level tables `fubbik.toml` may contain. A new section is added
 /// here and as a field on `RawConfig`.
-pub const SECTIONS: &[&str] = &["features"];
+pub const SECTIONS: &[&str] = &["features", "agents"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -109,6 +109,8 @@ pub enum ConfigError {
         feature: &'static str,
         requires: &'static str,
     },
+    #[error("invalid agent \"{name}\": {reason}")]
+    InvalidAgent { name: String, reason: &'static str },
     #[error("invalid fubbik.toml: {0}")]
     Parse(#[from] toml::de::Error),
     #[error("cannot read {path}: {source}", path = path.display())]
@@ -126,6 +128,77 @@ fn valid_keys() -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     pub features: Features,
+    pub agents: AgentProfiles,
+}
+
+/// An AI agent the orchestrator can assign tasks to, from `[agents.<name>]`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AgentProfile {
+    pub name: String,
+    /// Launch command template; contains `{prompt_file}` (and optionally
+    /// `{session_id}`). Empty only for the reserved `human` profile.
+    pub command: String,
+    pub description: Option<String>,
+    pub strengths: Vec<String>,
+    /// Relative cost, 1 (cheap) to 5 (expensive).
+    pub cost: u8,
+    pub max_parallel: u32,
+}
+
+/// Configured agent profiles keyed by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentProfiles(pub BTreeMap<String, AgentProfile>);
+
+impl AgentProfiles {
+    pub fn get(&self, name: &str) -> Option<&AgentProfile> {
+        self.0.get(name)
+    }
+
+    /// Profile names in sorted order.
+    pub fn names(&self) -> Vec<&str> {
+        self.0.keys().map(String::as_str).collect()
+    }
+
+    /// Adds a built-in `claude` profile when no profile is configured.
+    pub fn with_builtin_default(mut self) -> Self {
+        if self.0.is_empty() {
+            self.0.insert(
+                "claude".to_string(),
+                AgentProfile {
+                    name: "claude".to_string(),
+                    command: "claude --session-id {session_id} \"$(cat '{prompt_file}')\""
+                        .to_string(),
+                    description: None,
+                    strengths: vec!["implement".to_string()],
+                    cost: 2,
+                    max_parallel: 3,
+                },
+            );
+        }
+        self
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAgent {
+    #[serde(default)]
+    command: String,
+    description: Option<String>,
+    #[serde(default)]
+    strengths: Vec<String>,
+    #[serde(default = "default_cost")]
+    cost: u8,
+    #[serde(default = "default_max_parallel")]
+    max_parallel: u32,
+}
+
+fn default_cost() -> u8 {
+    1
+}
+
+fn default_max_parallel() -> u32 {
+    1
 }
 
 /// The file's raw shape. Any top-level key not in `SECTIONS` lands in
@@ -135,6 +208,8 @@ pub struct Config {
 struct RawConfig {
     #[serde(default)]
     features: BTreeMap<String, bool>,
+    #[serde(default)]
+    agents: BTreeMap<String, RawAgent>,
     #[serde(flatten)]
     other: BTreeMap<String, toml::Value>,
 }
@@ -164,7 +239,45 @@ impl Config {
             }
         }
 
-        Ok(Config { features })
+        let mut agents = BTreeMap::new();
+        for (name, a) in raw.agents {
+            let bad = |reason| ConfigError::InvalidAgent {
+                name: name.clone(),
+                reason,
+            };
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            {
+                return Err(bad("name must match [a-z0-9_-]+"));
+            }
+            if name != "human" && !a.command.contains("{prompt_file}") {
+                return Err(bad("command must contain {prompt_file}"));
+            }
+            if !(1..=5).contains(&a.cost) {
+                return Err(bad("cost must be 1-5"));
+            }
+            if a.max_parallel < 1 {
+                return Err(bad("max_parallel must be at least 1"));
+            }
+            agents.insert(
+                name.clone(),
+                AgentProfile {
+                    name,
+                    command: a.command,
+                    description: a.description,
+                    strengths: a.strengths,
+                    cost: a.cost,
+                    max_parallel: a.max_parallel,
+                },
+            );
+        }
+
+        Ok(Config {
+            features,
+            agents: AgentProfiles(agents),
+        })
     }
 
     /// Reads the file named by `FUBBIK_CONFIG` if set, otherwise
@@ -300,7 +413,7 @@ mod tests {
         // Then
         assert_eq!(
             error.to_string(),
-            "unknown section \"feature\"; valid sections: features"
+            "unknown section \"feature\"; valid sections: features, agents"
         );
     }
 
@@ -355,5 +468,102 @@ mod tests {
         let config = result.unwrap();
         assert!(!config.features.enabled(Feature::Overlays));
         assert!(config.features.enabled(Feature::Ai));
+    }
+
+    #[test]
+    fn agents_section_parses() {
+        let source = "[agents.sonnet]\ncommand = \"claude --model sonnet --session-id {session_id} \\\"$(cat '{prompt_file}')\\\"\"\nstrengths = [\"implement\",\"review\"]\ncost = 1\nmax_parallel = 3\n";
+        let config = Config::from_toml_str(source).unwrap();
+        let p = config.agents.get("sonnet").unwrap();
+        assert_eq!(p.max_parallel, 3);
+        assert_eq!(p.cost, 1);
+        assert_eq!(p.strengths, vec!["implement", "review"]);
+    }
+
+    #[test]
+    fn agent_defaults() {
+        let config = Config::from_toml_str("[agents.x]\ncommand = \"x {prompt_file}\"\n").unwrap();
+        let p = config.agents.get("x").unwrap();
+        assert_eq!(p.cost, 1);
+        assert_eq!(p.max_parallel, 1);
+        assert!(p.strengths.is_empty());
+    }
+
+    #[test]
+    fn agent_command_must_use_prompt_file() {
+        let err = Config::from_toml_str("[agents.x]\ncommand = \"claude\"\n").unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::InvalidAgent {
+                reason: "command must contain {prompt_file}",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn agent_name_charset() {
+        let err = Config::from_toml_str("[agents.\"Bad Name\"]\ncommand = \"x {prompt_file}\"\n")
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::InvalidAgent {
+                reason: "name must match [a-z0-9_-]+",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn agent_cost_and_parallel_bounds() {
+        let err = Config::from_toml_str("[agents.x]\ncommand = \"x {prompt_file}\"\ncost = 6\n")
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::InvalidAgent {
+                reason: "cost must be 1-5",
+                ..
+            }
+        ));
+        let err =
+            Config::from_toml_str("[agents.x]\ncommand = \"x {prompt_file}\"\nmax_parallel = 0\n")
+                .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::InvalidAgent {
+                reason: "max_parallel must be at least 1",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn human_profile_needs_no_command() {
+        let config = Config::from_toml_str("[agents.human]\ndescription = \"the user\"\n").unwrap();
+        let p = config.agents.get("human").unwrap();
+        assert_eq!(p.command, "");
+        assert_eq!(p.description.as_deref(), Some("the user"));
+    }
+
+    #[test]
+    fn builtin_default_when_no_agents() {
+        let agents = Config::from_toml_str("")
+            .unwrap()
+            .agents
+            .with_builtin_default();
+        assert_eq!(agents.names(), vec!["claude"]);
+        let p = agents.get("claude").unwrap();
+        assert_eq!(
+            p.command,
+            "claude --session-id {session_id} \"$(cat '{prompt_file}')\""
+        );
+        assert_eq!(p.cost, 2);
+        assert_eq!(p.max_parallel, 3);
+        assert_eq!(p.strengths, vec!["implement"]);
+        let kept = Config::from_toml_str("[agents.x]\ncommand = \"x {prompt_file}\"\n")
+            .unwrap()
+            .agents
+            .with_builtin_default();
+        assert_eq!(kept.names(), vec!["x"]);
     }
 }

@@ -28,6 +28,7 @@ fn state(pool: sqlx::PgPool) -> fubbik_api::AppState {
         ai: fubbik_ai::OllamaClient::new("http://127.0.0.1:1"),
         rate_limiter: Default::default(),
         features: Default::default(),
+        agent_profiles: Default::default(),
         background: Default::default(),
     }
 }
@@ -473,6 +474,7 @@ async fn overlays_off_serves_base_content_despite_active_features(pool: sqlx::Pg
         .features;
     let off = fubbik_api::router(fubbik_api::AppState {
         features,
+        agent_profiles: Default::default(),
         ..state(pool.clone())
     });
     let user_id: String = sqlx::query_scalar(r#"SELECT id FROM "user" WHERE email = $1"#)

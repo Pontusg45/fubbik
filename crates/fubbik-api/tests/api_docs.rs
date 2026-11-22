@@ -19,6 +19,7 @@ fn app() -> axum::Router {
         rate_limiter: Default::default(),
         background: Default::default(),
         features: Default::default(),
+        agent_profiles: Default::default(),
     })
 }
 
