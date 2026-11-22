@@ -162,6 +162,10 @@ pub struct CreateTaskBody {
     pub depends_on_task_ids: Option<Vec<String>>,
     pub metadata: Option<serde_json::Value>,
     pub space_id: Option<String>,
+    /// Name of a configured agent profile (`fubbik.toml` `[agents.*]`).
+    pub agent_profile: Option<String>,
+    /// Path globs the task touches; normalized on write.
+    pub paths: Option<Vec<String>>,
 }
 
 /// Body of `PATCH /api/plans/{id}/tasks/{taskId}` (`tasks.ts:138-145`).
@@ -182,6 +186,10 @@ pub struct UpdateTaskBody {
     pub metadata: Option<serde_json::Value>,
     #[serde(default, deserialize_with = "deserialize_some")]
     pub space_id: Option<Option<String>>,
+    /// Tri-state: `null` clears the profile.
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub agent_profile: Option<Option<String>>,
+    pub paths: Option<Vec<String>>,
 }
 
 /// Body of `POST /api/plans/{id}/tasks/reorder` (`tasks.ts:178`).
@@ -353,6 +361,9 @@ pub struct TaskDetail {
     pub updated_at: fubbik_db::timestamp::UtcTimestamp,
     #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
     pub metadata: serde_json::Value,
+    pub agent_profile: Option<String>,
+    pub assigned_run_id: Option<String>,
+    pub paths: Vec<String>,
     pub chunks: Vec<PlanTaskChunkWithTitle>,
 }
 

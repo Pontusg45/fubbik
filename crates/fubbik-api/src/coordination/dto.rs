@@ -137,6 +137,9 @@ pub struct BoardTask {
     pub order: i32,
     pub space_id: Option<String>,
     pub depends_on: Vec<String>,
+    pub agent_profile: Option<String>,
+    pub assigned_run_id: Option<String>,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]

@@ -39,10 +39,11 @@ pub use requirement::{
 };
 pub use task::{
     PlanTask, PlanTaskChunk, PlanTaskChunkWithTitle, PlanTaskDependency, PlanTaskExternalLink,
-    add_task_chunk, add_task_dependency, add_task_link, create_task, delete_task, find_task_by_id,
-    list_task_chunks_with_titles, list_task_dependencies, list_task_links, list_tasks,
-    mark_task_done_and_unblock, remove_task_chunk, remove_task_dependency, remove_task_link,
-    reorder_tasks, transition_task_in_tx, update_task,
+    add_task_chunk, add_task_dependency, add_task_link, create_task, create_task_with_assignment,
+    delete_task, find_task_by_id, list_task_chunks_with_titles, list_task_dependencies,
+    list_task_links, list_tasks, mark_task_done_and_unblock, normalize_paths, remove_task_chunk,
+    remove_task_dependency, remove_task_link, reorder_tasks, transition_task_in_tx, update_task,
+    update_task_with_assignment,
 };
 
 use std::collections::HashMap;

@@ -2183,3 +2183,109 @@ async fn list_filters_by_workspace_and_space_through_workspace(pool: PgPool) {
     assert_eq!(by_ws[0].id, via_ws.id);
     assert_eq!(by_ws[0].workspace_id.as_deref(), Some(ws_ab.as_str()));
 }
+
+#[sqlx::test]
+async fn task_assignment_fields_round_trip(pool: PgPool) {
+    // Given a plan
+    let alice = seed_user(&pool, "alice").await;
+    let p = plan::create(&pool, &alice, "P", None, None).await.unwrap();
+
+    // When a task is created with a profile and messy paths
+    let created = plan::create_task_with_assignment(
+        &pool,
+        &alice,
+        &p.id,
+        "t",
+        None,
+        serde_json::json!([]),
+        None,
+        None,
+        Some("sonnet"),
+        vec!["./crates/a/**".into(), " ".into(), "web/src".into()],
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    // Then the fields are stored normalized and read back
+    let read = plan::find_task_by_id(&pool, &alice, &p.id, &created.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.agent_profile.as_deref(), Some("sonnet"));
+    assert_eq!(read.paths, vec!["crates/a/**", "web/src"]);
+    assert_eq!(read.assigned_run_id, None);
+
+    // And update replaces paths and clears the profile
+    let updated = plan::update_task_with_assignment(
+        &pool,
+        &alice,
+        &p.id,
+        &created.id,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(None),
+        Some(vec!["./x".into()]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(updated.agent_profile, None);
+    assert_eq!(updated.paths, vec!["x"]);
+}
+
+#[sqlx::test]
+async fn deleting_run_clears_assignment(pool: PgPool) {
+    // Given a task assigned to a run
+    let alice = seed_user(&pool, "alice").await;
+    let p = plan::create(&pool, &alice, "P", None, None).await.unwrap();
+    let task = plan::create_task(
+        &pool,
+        &alice,
+        &p.id,
+        "t",
+        None,
+        serde_json::json!([]),
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let run_id = fubbik_db::new_id();
+    sqlx::query("INSERT INTO agent_run (id, plan_id, handle) VALUES ($1, $2, 'h')")
+        .bind(&run_id)
+        .bind(&p.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE plan_task SET assigned_run_id = $1 WHERE id = $2")
+        .bind(&run_id)
+        .bind(&task.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = plan::find_task_by_id(&pool, &alice, &p.id, &task.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(before.assigned_run_id.as_deref(), Some(run_id.as_str()));
+
+    // When the run is deleted
+    sqlx::query("DELETE FROM agent_run WHERE id = $1")
+        .bind(&run_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Then the assignment is cleared
+    let after = plan::find_task_by_id(&pool, &alice, &p.id, &task.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.assigned_run_id, None);
+}

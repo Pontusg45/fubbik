@@ -60,6 +60,27 @@ pub struct PlanTask {
     pub updated_at: UtcTimestamp,
     #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
     pub metadata: Json<serde_json::Value>,
+    /// Name of the `fubbik.toml` agent profile this task is meant for.
+    pub agent_profile: Option<String>,
+    /// Run currently assigned to the task (cleared when the run is deleted).
+    pub assigned_run_id: Option<String>,
+    /// Path globs the task touches, stored normalized (see [`normalize_paths`]).
+    pub paths: Vec<String>,
+}
+
+const TASK_COLUMNS: &str = r#"id, plan_id, title, description, acceptance_criteria, status, "order", space_id,
+       created_at, updated_at, metadata, agent_profile, assigned_run_id, paths"#;
+
+/// Trims each path, strips a leading `./`, and drops empty entries.
+pub fn normalize_paths(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let t = p.trim();
+            let t = t.strip_prefix("./").unwrap_or(t).trim();
+            (!t.is_empty()).then(|| t.to_string())
+        })
+        .collect()
 }
 
 /// Ordered `"order" ASC, id ASC`. **B1 fix**: this previously ordered by
@@ -74,23 +95,18 @@ pub struct PlanTask {
 /// sharing one forced-identical `"order"` no longer come back in
 /// ascending-id order.
 pub async fn list_tasks(pool: &PgPool, user_id: &str, plan_id: &str) -> AppResult<Vec<PlanTask>> {
-    let rows = sqlx::query_as!(
-        PlanTask,
-        r#"SELECT id, plan_id, title, description,
-                  acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                  status, "order", space_id,
-                  created_at AS "created_at: UtcTimestamp",
-                  updated_at AS "updated_at: UtcTimestamp",
-                  metadata AS "metadata: Json<serde_json::Value>"
+    let sql = format!(
+        r#"SELECT {TASK_COLUMNS}
            FROM plan_task
            WHERE plan_id = $1
              AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $1 AND p.user_id = $2)
-           ORDER BY "order" ASC, id ASC"#,
-        plan_id,
-        user_id
-    )
-    .fetch_all(pool)
-    .await?;
+           ORDER BY "order" ASC, id ASC"#
+    );
+    let rows = sqlx::query_as::<_, PlanTask>(&sql)
+        .bind(plan_id)
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
     Ok(rows)
 }
 
@@ -106,23 +122,18 @@ pub async fn find_task_by_id(
     plan_id: &str,
     task_id: &str,
 ) -> AppResult<Option<PlanTask>> {
-    let row = sqlx::query_as!(
-        PlanTask,
-        r#"SELECT id, plan_id, title, description,
-                  acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                  status, "order", space_id,
-                  created_at AS "created_at: UtcTimestamp",
-                  updated_at AS "updated_at: UtcTimestamp",
-                  metadata AS "metadata: Json<serde_json::Value>"
+    let sql = format!(
+        r#"SELECT {TASK_COLUMNS}
            FROM plan_task
            WHERE id = $1 AND plan_id = $2
-             AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $2 AND p.user_id = $3)"#,
-        task_id,
-        plan_id,
-        user_id
-    )
-    .fetch_optional(pool)
-    .await?;
+             AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $2 AND p.user_id = $3)"#
+    );
+    let row = sqlx::query_as::<_, PlanTask>(&sql)
+        .bind(task_id)
+        .bind(plan_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row)
 }
 
@@ -145,33 +156,61 @@ pub async fn create_task<'e, E: sqlx::PgExecutor<'e>>(
     metadata: Option<serde_json::Value>,
     space_id: Option<&str>,
 ) -> AppResult<Option<PlanTask>> {
-    let id = crate::new_id();
-    let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
-    let row = sqlx::query_as!(
-        PlanTask,
-        r#"INSERT INTO plan_task (id, plan_id, title, description, acceptance_criteria, status, "order", metadata, space_id)
-           SELECT $1, p.id, $3, $4, $5, 'pending',
-                  COALESCE((SELECT MAX(pt."order") FROM plan_task pt WHERE pt.plan_id = p.id), -1) + 1,
-                  $7, $8
-           FROM plan p
-           WHERE p.id = $2 AND p.user_id = $6
-           RETURNING id, plan_id, title, description,
-                     acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                     status, "order", space_id,
-                     created_at AS "created_at: UtcTimestamp",
-                     updated_at AS "updated_at: UtcTimestamp",
-                     metadata AS "metadata: Json<serde_json::Value>""#,
-        id,
+    create_task_with_assignment(
+        executor,
+        user_id,
         plan_id,
         title,
         description,
         acceptance_criteria,
-        user_id,
         metadata,
-        space_id
+        space_id,
+        None,
+        Vec::new(),
     )
-    .fetch_optional(executor)
-    .await?;
+    .await
+}
+
+/// [`create_task`] plus the assignment fields (`agent_profile`, `paths`).
+/// `paths` is normalized with [`normalize_paths`] before storing.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_task_with_assignment<'e, E: sqlx::PgExecutor<'e>>(
+    executor: E,
+    user_id: &str,
+    plan_id: &str,
+    title: &str,
+    description: Option<&str>,
+    acceptance_criteria: serde_json::Value,
+    metadata: Option<serde_json::Value>,
+    space_id: Option<&str>,
+    agent_profile: Option<&str>,
+    paths: Vec<String>,
+) -> AppResult<Option<PlanTask>> {
+    let id = crate::new_id();
+    let metadata = metadata.unwrap_or_else(|| serde_json::json!({}));
+    let paths = normalize_paths(paths);
+    let sql = format!(
+        r#"INSERT INTO plan_task (id, plan_id, title, description, acceptance_criteria, status, "order", metadata, space_id, agent_profile, paths)
+           SELECT $1, p.id, $3, $4, $5, 'pending',
+                  COALESCE((SELECT MAX(pt."order") FROM plan_task pt WHERE pt.plan_id = p.id), -1) + 1,
+                  $7, $8, $9, $10
+           FROM plan p
+           WHERE p.id = $2 AND p.user_id = $6
+           RETURNING {TASK_COLUMNS}"#
+    );
+    let row = sqlx::query_as::<_, PlanTask>(&sql)
+        .bind(id)
+        .bind(plan_id)
+        .bind(title)
+        .bind(description)
+        .bind(Json(acceptance_criteria))
+        .bind(user_id)
+        .bind(Json(metadata))
+        .bind(space_id)
+        .bind(agent_profile)
+        .bind(paths)
+        .fetch_optional(executor)
+        .await?;
     Ok(row)
 }
 
@@ -204,6 +243,41 @@ pub async fn update_task(
     status: Option<&str>,
     space_id: Option<Option<&str>>,
 ) -> AppResult<Option<PlanTask>> {
+    update_task_with_assignment(
+        pool,
+        user_id,
+        plan_id,
+        task_id,
+        title,
+        description,
+        acceptance_criteria,
+        metadata,
+        status,
+        space_id,
+        None,
+        None,
+    )
+    .await
+}
+
+/// [`update_task`] plus the assignment fields: `agent_profile` is tri-state
+/// (`Some(None)` clears it), `paths` replaces the stored list (normalized).
+/// `assigned_run_id` is deliberately not settable here.
+#[allow(clippy::too_many_arguments)]
+pub async fn update_task_with_assignment(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+    title: Option<&str>,
+    description: Option<Option<&str>>,
+    acceptance_criteria: Option<serde_json::Value>,
+    metadata: Option<serde_json::Value>,
+    status: Option<&str>,
+    space_id: Option<Option<&str>>,
+    agent_profile: Option<Option<&str>>,
+    paths: Option<Vec<String>>,
+) -> AppResult<Option<PlanTask>> {
     let (desc_set, desc_val) = match description {
         Some(v) => (true, v),
         None => (false, None),
@@ -212,16 +286,22 @@ pub async fn update_task(
         Some(v) => (true, v),
         None => (false, None),
     };
+    let (profile_set, profile_val) = match agent_profile {
+        Some(v) => (true, v),
+        None => (false, None),
+    };
+    let paths = paths.map(normalize_paths);
     let has_changes = title.is_some()
         || space_set
         || desc_set
+        || profile_set
+        || paths.is_some()
         || acceptance_criteria.is_some()
         || metadata.is_some()
         || status.is_some();
 
     let row = if has_changes {
-        sqlx::query_as!(
-            PlanTask,
+        let sql = format!(
             r#"UPDATE plan_task SET
                  title = COALESCE($4, title),
                  description = CASE WHEN $5::bool THEN $6 ELSE description END,
@@ -229,29 +309,30 @@ pub async fn update_task(
                  metadata = COALESCE($8, metadata),
                  status = COALESCE($9, status),
                  space_id = CASE WHEN $10::bool THEN $11 ELSE space_id END,
+                 agent_profile = CASE WHEN $12::bool THEN $13 ELSE agent_profile END,
+                 paths = COALESCE($14, paths),
                  updated_at = now()
                WHERE id = $1 AND plan_id = $2
                  AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $2 AND p.user_id = $3)
-               RETURNING id, plan_id, title, description,
-                         acceptance_criteria AS "acceptance_criteria: Json<serde_json::Value>",
-                         status, "order", space_id,
-                         created_at AS "created_at: UtcTimestamp",
-                         updated_at AS "updated_at: UtcTimestamp",
-                         metadata AS "metadata: Json<serde_json::Value>""#,
-            task_id,
-            plan_id,
-            user_id,
-            title,
-            desc_set,
-            desc_val,
-            acceptance_criteria,
-            metadata,
-            status,
-            space_set,
-            space_val
-        )
-        .fetch_optional(pool)
-        .await?
+               RETURNING {TASK_COLUMNS}"#
+        );
+        sqlx::query_as::<_, PlanTask>(&sql)
+            .bind(task_id)
+            .bind(plan_id)
+            .bind(user_id)
+            .bind(title)
+            .bind(desc_set)
+            .bind(desc_val)
+            .bind(acceptance_criteria.map(Json))
+            .bind(metadata.map(Json))
+            .bind(status)
+            .bind(space_set)
+            .bind(space_val)
+            .bind(profile_set)
+            .bind(profile_val)
+            .bind(paths)
+            .fetch_optional(pool)
+            .await?
     } else {
         find_task_by_id(pool, user_id, plan_id, task_id).await?
     };

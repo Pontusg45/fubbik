@@ -1998,3 +1998,103 @@ async fn unauthenticated_requests_are_401(pool: sqlx::PgPool) {
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+fn state_with_profiles(pool: sqlx::PgPool) -> fubbik_api::AppState {
+    let mut st = state(pool);
+    st.agent_profiles = fubbik_config::Config::from_toml_str(
+        "[agents.sonnet]\ncommand = \"x {prompt_file}\"\n[agents.human]\n",
+    )
+    .unwrap()
+    .agents;
+    st
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn create_task_with_profile_and_paths(pool: sqlx::PgPool) {
+    // Given an app with configured profiles
+    let app = fubbik_api::router(state_with_profiles(pool.clone()));
+    let cookie = signup(app.clone(), "alice-profile@b.test", "Alice").await;
+    let id = create_plan(app.clone(), &cookie, "x").await;
+
+    // When a task is created with a profile and paths
+    let res = post(
+        app.clone(),
+        &cookie,
+        &format!("/api/plans/{id}/tasks"),
+        serde_json::json!({"title":"t","agentProfile":"sonnet","paths":["./a/**"," ","b"]}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Then the plan detail returns them
+    let detail = json_body(get(app.clone(), &cookie, &format!("/api/plans/{id}")).await).await;
+    let task = &detail["tasks"][0];
+    assert_eq!(task["agentProfile"], "sonnet");
+    assert_eq!(task["paths"], serde_json::json!(["a/**", "b"]));
+    assert!(task["assignedRunId"].is_null());
+
+    // And an unknown profile is rejected on create
+    let res = post(
+        app.clone(),
+        &cookie,
+        &format!("/api/plans/{id}/tasks"),
+        serde_json::json!({"title":"t2","agentProfile":"x"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body = json_body(res).await;
+    assert!(
+        body.to_string().contains("unknown agent profile: x"),
+        "{body}"
+    );
+
+    // And a configured `human` profile is allowed
+    let res = post(
+        app.clone(),
+        &cookie,
+        &format!("/api/plans/{id}/tasks"),
+        serde_json::json!({"title":"t3","agentProfile":"human"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn update_task_validates_and_clears_profile(pool: sqlx::PgPool) {
+    // Given a task with a profile
+    let app = fubbik_api::router(state_with_profiles(pool.clone()));
+    let cookie = signup(app.clone(), "alice-profile2@b.test", "Alice").await;
+    let id = create_plan(app.clone(), &cookie, "x").await;
+    let task = create_task(app.clone(), &cookie, &id, "t").await;
+    let path = format!("/api/plans/{id}/tasks/{}", task["id"].as_str().unwrap());
+    let patch = |body: serde_json::Value| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let path = path.clone();
+        async move {
+            app.oneshot(
+                Request::patch(path)
+                    .header("content-type", "application/json")
+                    .header("cookie", cookie)
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // When set to a known profile, then to an unknown one, then cleared
+    let ok = patch(serde_json::json!({"agentProfile":"sonnet","paths":["./p"]})).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let body = json_body(ok).await;
+    assert_eq!(body["agentProfile"], "sonnet");
+    assert_eq!(body["paths"], serde_json::json!(["p"]));
+    let bad = patch(serde_json::json!({"agentProfile":"nope"})).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let cleared = json_body(patch(serde_json::json!({"agentProfile":null})).await).await;
+
+    // Then null clears it and paths are untouched
+    assert!(cleared["agentProfile"].is_null());
+    assert_eq!(cleared["paths"], serde_json::json!(["p"]));
+}

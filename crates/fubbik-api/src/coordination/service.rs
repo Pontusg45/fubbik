@@ -62,6 +62,9 @@ pub async fn board(
             status: task.status,
             order: task.order,
             space_id: task.space_id,
+            agent_profile: task.agent_profile,
+            assigned_run_id: task.assigned_run_id,
+            paths: task.paths,
         })
         .collect();
     Ok(BoardSnapshot {

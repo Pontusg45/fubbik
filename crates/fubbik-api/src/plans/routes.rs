@@ -289,7 +289,7 @@ pub async fn create_plan_task(
     ReqJson(body): ReqJson<CreateTaskBody>,
 ) -> ApiResult<Json<PlanTask>> {
     Ok(Json(
-        service::create_task(&state.pool, &user.id, &id, body).await?,
+        service::create_task(&state.pool, &state.agent_profiles, &user.id, &id, body).await?,
     ))
 }
 
@@ -303,7 +303,15 @@ pub async fn update_plan_task(
     ReqJson(body): ReqJson<UpdateTaskBody>,
 ) -> ApiResult<Json<PlanTask>> {
     Ok(Json(
-        service::update_task(&state.pool, &user.id, &id, &task_id, body).await?,
+        service::update_task(
+            &state.pool,
+            &state.agent_profiles,
+            &user.id,
+            &id,
+            &task_id,
+            body,
+        )
+        .await?,
     ))
 }
 

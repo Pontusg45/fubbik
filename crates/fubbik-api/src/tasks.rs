@@ -132,6 +132,7 @@ pub async fn claim_task(
     if let Some(task) = detail.tasks.first() {
         service::update_task(
             &state.pool,
+            &state.agent_profiles,
             &user.id,
             &id,
             &task.id,
@@ -154,7 +155,15 @@ pub async fn complete_task(
     let _note = body.note;
     let detail = queue_detail(&state, &user.id, &id).await?;
     if let Some(task) = detail.tasks.first() {
-        service::update_task(&state.pool, &user.id, &id, &task.id, task_status("done")).await?;
+        service::update_task(
+            &state.pool,
+            &state.agent_profiles,
+            &user.id,
+            &id,
+            &task.id,
+            task_status("done"),
+        )
+        .await?;
     }
     Ok(Json(
         set_plan_status(&state, &user.id, &id, "completed").await?,
@@ -202,6 +211,8 @@ fn task_status(status: &str) -> UpdateTaskBody {
         status: Some(status.into()),
         metadata: None,
         space_id: None,
+        agent_profile: None,
+        paths: None,
     }
 }
 

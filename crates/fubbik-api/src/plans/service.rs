@@ -104,6 +104,9 @@ pub async fn get_detail(pool: &PgPool, user_id: &str, id: &str) -> AppResult<Pla
             created_at: t.created_at,
             updated_at: t.updated_at,
             metadata: t.metadata.0,
+            agent_profile: t.agent_profile,
+            assigned_run_id: t.assigned_run_id,
+            paths: t.paths,
             chunks,
         });
     }
@@ -597,6 +600,7 @@ fn validate_task_relation(relation: &str) -> AppResult<()> {
 /// activity `"created"`.
 pub async fn create_task(
     pool: &PgPool,
+    profiles: &fubbik_config::AgentProfiles,
     user_id: &str,
     id: &str,
     body: CreateTaskBody,
@@ -606,6 +610,7 @@ pub async fn create_task(
             validate_task_relation(&c.relation)?;
         }
     }
+    validate_agent_profile(profiles, body.agent_profile.as_deref())?;
     let plan = get_plan(pool, user_id, id).await?;
     check_space(pool, user_id, body.space_id.as_deref()).await?;
 
@@ -615,7 +620,7 @@ pub async fn create_task(
         .map(normalize_criteria_for_write)
         .unwrap_or_else(|| serde_json::json!([]));
 
-    let task = plan::create_task(
+    let task = plan::create_task_with_assignment(
         pool,
         user_id,
         id,
@@ -624,6 +629,8 @@ pub async fn create_task(
         criteria,
         body.metadata,
         body.space_id.as_deref(),
+        body.agent_profile.as_deref(),
+        body.paths.unwrap_or_default(),
     )
     .await?
     .ok_or_else(|| AppError::NotFound("Plan".into()))?;
@@ -674,8 +681,22 @@ pub async fn create_task(
 /// Activity action is `"status_changed"` if `status` was in the body, else
 /// `"updated"` — matching Node's `ctx.body.status !== undefined ?
 /// "status_changed" : "updated"` (`tasks.ts:128`).
+/// 400 when `name` is set but not a configured agent profile.
+fn validate_agent_profile(
+    profiles: &fubbik_config::AgentProfiles,
+    name: Option<&str>,
+) -> AppResult<()> {
+    match name {
+        Some(n) if profiles.get(n).is_none() => {
+            Err(AppError::Validation(format!("unknown agent profile: {n}")))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub async fn update_task(
     pool: &PgPool,
+    profiles: &fubbik_config::AgentProfiles,
     user_id: &str,
     id: &str,
     task_id: &str,
@@ -683,6 +704,9 @@ pub async fn update_task(
 ) -> AppResult<PlanTask> {
     if let Some(status) = &body.status {
         validate_task_status(status)?;
+    }
+    if let Some(Some(profile)) = &body.agent_profile {
+        validate_agent_profile(profiles, Some(profile))?;
     }
     let plan = get_plan(pool, user_id, id).await?;
     let task_space = body.space_id.as_ref().map(|s| s.as_deref());
@@ -700,7 +724,7 @@ pub async fn update_task(
         body.status.as_deref()
     };
 
-    let mut task = plan::update_task(
+    let mut task = plan::update_task_with_assignment(
         pool,
         user_id,
         id,
@@ -711,6 +735,8 @@ pub async fn update_task(
         body.metadata.clone(),
         status_for_generic_update,
         task_space,
+        body.agent_profile.as_ref().map(|p| p.as_deref()),
+        body.paths,
     )
     .await?
     .ok_or_else(|| AppError::NotFound("PlanTask".into()))?;

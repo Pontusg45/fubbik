@@ -235,7 +235,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "add_plan_task",
             "Add a task to a plan",
             object(
-                json!({"planId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"chunks":{"type":"array","items":task_chunk()},"dependsOnTaskIds":{"type":"array","items":{"type":"string"}},"spaceId":{"type":"string","description":"Space (project) this task touches; set it explicitly, the default space is not injected here"}}),
+                json!({"planId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"chunks":{"type":"array","items":task_chunk()},"dependsOnTaskIds":{"type":"array","items":{"type":"string"}},"spaceId":{"type":"string","description":"Space (project) this task touches; set it explicitly, the default space is not injected here"},"agentProfile":{"type":"string","description":"Agent profile (from fubbik.toml [agents.*]) this task is meant for"},"paths":{"type":"array","items":{"type":"string"},"description":"Path globs the task touches, used for overlap detection"}}),
                 &["planId", "title"],
             ),
         ),
@@ -243,7 +243,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "update_plan_task",
             "Update a task in a plan",
             object(
-                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"spaceId":{"type":["string","null"],"description":"Space (project) this task touches; null clears it"},"status":{"type":"string","enum":["pending","in_progress","done","skipped","blocked"]}}),
+                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptanceCriteria":{"type":"array","items":{"type":"string"}},"spaceId":{"type":["string","null"],"description":"Space (project) this task touches; null clears it"},"agentProfile":{"type":["string","null"],"description":"Agent profile (from fubbik.toml [agents.*]); null clears it"},"paths":{"type":"array","items":{"type":"string"},"description":"Path globs the task touches (replaces the list)"},"status":{"type":"string","enum":["pending","in_progress","done","skipped","blocked"]}}),
                 &["planId", "taskId"],
             ),
         ),

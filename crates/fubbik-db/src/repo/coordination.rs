@@ -110,6 +110,9 @@ pub struct BoardTask {
     pub order: i32,
     pub space_id: Option<String>,
     pub depends_on: Vec<String>,
+    pub agent_profile: Option<String>,
+    pub assigned_run_id: Option<String>,
+    pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -191,6 +194,7 @@ pub async fn read_board(
     };
     let tasks = sqlx::query_as::<_, BoardTask>(
         r#"SELECT t.id, t.title, t.description, t.status, t."order", t.space_id,
+                  t.agent_profile, t.assigned_run_id, t.paths,
                   COALESCE(
                     array_agg(d.depends_on_task_id ORDER BY d.created_at, d.id)
                       FILTER (WHERE d.depends_on_task_id IS NOT NULL),
@@ -199,7 +203,8 @@ pub async fn read_board(
            FROM plan_task t
            LEFT JOIN plan_task_dependency d ON d.task_id = t.id
            WHERE t.plan_id = $1
-           GROUP BY t.id, t.title, t.description, t.status, t."order", t.space_id
+           GROUP BY t.id, t.title, t.description, t.status, t."order", t.space_id,
+                    t.agent_profile, t.assigned_run_id, t.paths
            ORDER BY t."order" ASC, t.id ASC"#,
     )
     .bind(plan_id)
@@ -912,7 +917,7 @@ async fn find_task_in_tx(
     task_id: &str,
 ) -> AppResult<Option<PlanTask>> {
     Ok(sqlx::query_as::<_, PlanTask>(
-        r#"SELECT id, plan_id, title, description, acceptance_criteria, status, "order", space_id, created_at, updated_at, metadata
+        r#"SELECT id, plan_id, title, description, acceptance_criteria, status, "order", space_id, created_at, updated_at, metadata, agent_profile, assigned_run_id, paths
            FROM plan_task WHERE id=$1 AND plan_id=$2 AND EXISTS (SELECT 1 FROM plan p WHERE p.id=$2 AND p.user_id=$3)"#,
     )
     .bind(task_id)

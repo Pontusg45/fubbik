@@ -4076,11 +4076,14 @@ export interface components {
             tasks: components["schemas"]["BoardTask"][];
         };
         BoardTask: {
+            agentProfile?: string | null;
+            assignedRunId?: string | null;
             dependsOn: string[];
             description?: string | null;
             id: string;
             /** Format: int32 */
             order: number;
+            paths: string[];
             spaceId?: string | null;
             status: string;
             title: string;
@@ -5250,10 +5253,14 @@ export interface components {
          */
         CreateTaskBody: {
             acceptanceCriteria?: components["schemas"]["AcceptanceCriterionEntry"][] | null;
+            /** @description Name of a configured agent profile (`fubbik.toml` `[agents.*]`). */
+            agentProfile?: string | null;
             chunks?: components["schemas"]["TaskChunkInput"][] | null;
             dependsOnTaskIds?: string[] | null;
             description?: string | null;
             metadata?: unknown;
+            /** @description Path globs the task touches; normalized on write. */
+            paths?: string[] | null;
             spaceId?: string | null;
             title: string;
         };
@@ -6605,6 +6612,10 @@ export interface components {
          */
         PlanTask: {
             acceptanceCriteria: unknown[];
+            /** @description Name of the `fubbik.toml` agent profile this task is meant for. */
+            agentProfile?: string | null;
+            /** @description Run currently assigned to the task (cleared when the run is deleted). */
+            assignedRunId?: string | null;
             /** Format: date-time */
             createdAt: string;
             description?: string | null;
@@ -6614,6 +6625,8 @@ export interface components {
             };
             /** Format: int32 */
             order: number;
+            /** @description Path globs the task touches, stored normalized (see [`normalize_paths`]). */
+            paths: string[];
             planId: string;
             spaceId?: string | null;
             status: string;
@@ -7639,6 +7652,8 @@ export interface components {
          */
         TaskDetail: {
             acceptanceCriteria: components["schemas"]["AcceptanceCriterion"][];
+            agentProfile?: string | null;
+            assignedRunId?: string | null;
             chunks: components["schemas"]["PlanTaskChunkWithTitle"][];
             /** Format: date-time */
             createdAt: string;
@@ -7649,6 +7664,7 @@ export interface components {
             };
             /** Format: int32 */
             order: number;
+            paths: string[];
             planId: string;
             spaceId?: string | null;
             status: string;
@@ -8105,8 +8121,11 @@ export interface components {
          */
         UpdateTaskBody: {
             acceptanceCriteria?: components["schemas"]["AcceptanceCriterionEntry"][] | null;
+            /** @description Tri-state: `null` clears the profile. */
+            agentProfile?: string | null;
             description?: string | null;
             metadata?: unknown;
+            paths?: string[] | null;
             spaceId?: string | null;
             status?: string | null;
             title?: string | null;
