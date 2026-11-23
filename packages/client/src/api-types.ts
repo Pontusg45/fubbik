@@ -2462,6 +2462,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plans/{planId}/board/tasks/{taskId}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["assign_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{planId}/board/tasks/{taskId}/claim": {
         parameters: {
             query?: never;
@@ -3872,6 +3888,17 @@ export interface components {
          * @enum {string}
          */
         ArrowStyle: "solid" | "dashed" | "dotted";
+        /**
+         * @description Body of `POST .../board/tasks/{taskId}/assign`. For `agentProfile` and
+         *     `assigneeRunId`: absent leaves the field unchanged, `null` clears it.
+         */
+        AssignTaskBody: {
+            agentProfile?: string | null;
+            assigneeRunId?: string | null;
+            clientMutationId: string;
+            /** @description The run making the assignment (the orchestrator). */
+            runId: string;
+        };
         BatchCreateBody: {
             requirements: components["schemas"]["BatchRequirementInput"][];
             spaceId?: string | null;
@@ -13485,6 +13512,50 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assign_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignTaskBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransitionTaskResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

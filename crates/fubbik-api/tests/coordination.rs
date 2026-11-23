@@ -683,6 +683,15 @@ async fn every_coordination_endpoint_requires_a_session(pool: sqlx::PgPool) {
         ),
         (
             "POST",
+            "/api/plans/plan/board/tasks/task/assign",
+            Some(serde_json::json!({
+                "runId": "run",
+                "agentProfile": "sonnet",
+                "clientMutationId": "assign"
+            })),
+        ),
+        (
+            "POST",
             "/api/plans/plan/board/entries",
             Some(serde_json::json!({
                 "runId": "run",
@@ -958,4 +967,84 @@ async fn multi_project_plan_filters_claims_by_space_and_checks_ownership(pool: s
     )
     .await;
     assert!(cleared["spaceId"].is_null());
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn assign_endpoint_validates_profile_and_assignee(pool: sqlx::PgPool) {
+    // Given a plan with a task, an orchestrator run, a worker run and a configured profile
+    let app = TestApp::with_agent_profiles(
+        pool.clone(),
+        "[agents.sonnet]\ncommand = \"x {prompt_file}\"\n",
+    );
+    let user = signup(app.clone(), "assign@coord.test").await;
+    let (plan_id, task_id) = create_plan(app.clone(), &user).await;
+    let boss = join_run(app.clone(), &user, &plan_id, "boss").await;
+    let worker = join_run(app.clone(), &user, &plan_id, "worker").await;
+    let (other_plan, _) = create_plan(app.clone(), &user).await;
+    let foreign = join_run(app.clone(), &user, &other_plan, "foreign").await;
+    let path = format!("/api/plans/{plan_id}/board/tasks/{task_id}/assign");
+    let boss_id = boss["id"].as_str().unwrap();
+    let worker_id = worker["id"].as_str().unwrap();
+
+    // When an unknown profile is assigned
+    let unknown = send(
+        app.clone(),
+        &user,
+        "POST",
+        &path,
+        Some(
+            serde_json::json!({"runId": boss_id, "agentProfile": "gpt", "clientMutationId": "m1"}),
+        ),
+    )
+    .await;
+    // Then it is a 400
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json(unknown)
+            .await
+            .to_string()
+            .contains("unknown agent profile: gpt")
+    );
+
+    // When the assignee is a run of another plan
+    let foreign_run = send(
+        app.clone(),
+        &user,
+        "POST",
+        &path,
+        Some(serde_json::json!({"runId": boss_id, "assigneeRunId": foreign["id"], "clientMutationId": "m2"})),
+    )
+    .await;
+    // Then it is a 404
+    assert_eq!(foreign_run.status(), StatusCode::NOT_FOUND);
+
+    // When a valid assignment is made
+    let ok = send(
+        app.clone(),
+        &user,
+        "POST",
+        &path,
+        Some(serde_json::json!({"runId": boss_id, "agentProfile": "sonnet", "assigneeRunId": worker_id, "clientMutationId": "m3"})),
+    )
+    .await;
+    // Then the task carries it and a decision entry is returned
+    assert_eq!(ok.status(), StatusCode::OK);
+    let body = json(ok).await;
+    assert_eq!(body["task"]["agentProfile"], "sonnet");
+    assert_eq!(body["task"]["assignedRunId"], worker_id);
+    assert_eq!(body["entry"]["kind"], "decision");
+
+    // When the profile is cleared with null
+    let cleared = send(
+        app,
+        &user,
+        "POST",
+        &path,
+        Some(serde_json::json!({"runId": boss_id, "agentProfile": null, "clientMutationId": "m4"})),
+    )
+    .await;
+    // Then only the profile is cleared
+    let body = json(cleared).await;
+    assert!(body["task"]["agentProfile"].is_null());
+    assert_eq!(body["task"]["assignedRunId"], worker_id);
 }

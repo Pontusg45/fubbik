@@ -4,8 +4,8 @@ use axum::{Json, Router};
 use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry};
 
 use super::dto::{
-    AckRunBody, ActiveBoardQuery, ActiveRunsResponse, BoardQuery, BoardSnapshot, ClaimBody,
-    ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody, JoinRunBody,
+    AckRunBody, ActiveBoardQuery, ActiveRunsResponse, AssignTaskBody, BoardQuery, BoardSnapshot,
+    ClaimBody, ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody, JoinRunBody,
     TransitionTaskBody, TransitionTaskResponse,
 };
 use super::service;
@@ -63,6 +63,27 @@ pub async fn transition_task(
 ) -> ApiResult<Json<TransitionTaskResponse>> {
     Ok(Json(
         service::transition(&state.pool, &user.id, &plan_id, &task_id, body).await?,
+    ))
+}
+
+#[utoipa::path(post, path = "/api/plans/{planId}/board/tasks/{taskId}/assign", request_body = AssignTaskBody,
+    params(("planId" = String, Path,), ("taskId" = String, Path,)), responses((status = 200, body = TransitionTaskResponse), (status = 400), (status = 404), (status = 409)))]
+pub async fn assign_task(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path((plan_id, task_id)): Path<(String, String)>,
+    ReqJson(body): ReqJson<AssignTaskBody>,
+) -> ApiResult<Json<TransitionTaskResponse>> {
+    Ok(Json(
+        service::assign(
+            &state.pool,
+            &state.agent_profiles,
+            &user.id,
+            &plan_id,
+            &task_id,
+            body,
+        )
+        .await?,
     ))
 }
 
@@ -130,6 +151,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/plans/{planId}/board/tasks/{taskId}/transition",
             post(transition_task),
+        )
+        .route(
+            "/api/plans/{planId}/board/tasks/{taskId}/assign",
+            post(assign_task),
         )
         .route("/api/plans/{planId}/board/entries", post(write_entry))
         .route(

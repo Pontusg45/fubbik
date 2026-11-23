@@ -90,6 +90,22 @@ pub struct TransitionTaskBody {
     pub client_mutation_id: String,
 }
 
+/// Body of `POST .../board/tasks/{taskId}/assign`. For `agentProfile` and
+/// `assigneeRunId`: absent leaves the field unchanged, `null` clears it.
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignTaskBody {
+    /// The run making the assignment (the orchestrator).
+    pub run_id: String,
+    #[serde(default, deserialize_with = "crate::plans::dto::deserialize_some")]
+    #[schema(value_type = Option<String>)]
+    pub agent_profile: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::plans::dto::deserialize_some")]
+    #[schema(value_type = Option<String>)]
+    pub assignee_run_id: Option<Option<String>>,
+    pub client_mutation_id: String,
+}
+
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionTaskResponse {

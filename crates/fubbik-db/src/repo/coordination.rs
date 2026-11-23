@@ -17,6 +17,28 @@ pub const ENTRY_KINDS: [&str; 8] = [
 pub const RUN_STATUSES: [&str; 3] = ["active", "finished", "abandoned"];
 pub const TASK_STATUSES: [&str; 5] = ["pending", "in_progress", "done", "skipped", "blocked"];
 
+/// Whether run `{caller}` may claim task `t`: it is the assignee, or the task
+/// is unassigned (or assigned to an abandoned run) and the task's profile, if
+/// any, is among the caller's capabilities. Config is deliberately not
+/// consulted: a profile removed from `fubbik.toml` stays claimable by runs
+/// that carry it. `{caller}` is replaced with a bind placeholder.
+const ELIGIBLE_SQL: &str = r#"((t.assigned_run_id IS NOT NULL AND t.assigned_run_id = {caller})
+    OR ((t.assigned_run_id IS NULL
+         OR EXISTS (SELECT 1 FROM agent_run ar WHERE ar.id = t.assigned_run_id AND ar.status = 'abandoned'))
+        AND (t.agent_profile IS NULL
+             OR EXISTS (SELECT 1 FROM agent_run cr WHERE cr.id = {caller} AND jsonb_exists(cr.capabilities, t.agent_profile)))))"#;
+
+fn eligible_sql(caller: &str) -> String {
+    ELIGIBLE_SQL.replace("{caller}", caller)
+}
+
+/// Partial assignment: `None` leaves a field unchanged, `Some(None)` clears it.
+#[derive(Debug, Clone, Default)]
+pub struct Assignment {
+    pub agent_profile: Option<Option<String>>,
+    pub assignee_run_id: Option<Option<String>>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRun {
@@ -588,7 +610,7 @@ pub async fn claim_task(
             "leaseSeconds must be between 60 and 3600".into(),
         ));
     }
-    let row = sqlx::query_as::<_, TaskClaim>(
+    let claim_sql = format!(
         r#"INSERT INTO plan_task_claim (task_id, plan_id, agent_run_id, lease_expires_at)
            SELECT t.id, t.plan_id, r.id, now() + make_interval(secs => $5)
            FROM plan_task t
@@ -596,6 +618,7 @@ pub async fn claim_task(
            JOIN plan p ON p.id = t.plan_id AND p.user_id = $1
            WHERE t.id = $3 AND t.plan_id = $2
              AND t.status NOT IN ('done', 'skipped')
+             AND {eligible}
              AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
                              JOIN plan_task dt ON dt.id = d.depends_on_task_id
                              WHERE d.task_id = t.id AND dt.status NOT IN ('done', 'skipped'))
@@ -607,14 +630,16 @@ pub async fn claim_task(
            WHERE plan_task_claim.agent_run_id = EXCLUDED.agent_run_id
               OR plan_task_claim.lease_expires_at <= now()
            RETURNING task_id, plan_id, agent_run_id, claimed_at, lease_expires_at, updated_at, false AS expired"#,
-    )
-    .bind(user_id)
-    .bind(plan_id)
-    .bind(task_id)
-    .bind(run_id)
-    .bind(lease_seconds as f64)
-    .fetch_optional(pool)
-    .await?;
+        eligible = eligible_sql("$4")
+    );
+    let row = sqlx::query_as::<_, TaskClaim>(&claim_sql)
+        .bind(user_id)
+        .bind(plan_id)
+        .bind(task_id)
+        .bind(run_id)
+        .bind(lease_seconds as f64)
+        .fetch_optional(pool)
+        .await?;
     if let Some(claim) = row {
         touch_run(pool, plan_id, run_id).await;
         board_events::notify(pool, plan_id).await;
@@ -648,6 +673,37 @@ pub async fn claim_task(
             "task depends on unfinished tasks: {}",
             unfinished.join(", ")
         )));
+    }
+    let assignment_sql = format!(
+        "SELECT t.assigned_run_id, t.agent_profile FROM plan_task t WHERE t.id = $1 AND NOT {}",
+        eligible_sql("$2")
+    );
+    let ineligible: Option<(Option<String>, Option<String>)> = sqlx::query_as(&assignment_sql)
+        .bind(task_id)
+        .bind(run_id)
+        .fetch_optional(pool)
+        .await?;
+    if let Some((assigned_run_id, agent_profile)) = ineligible {
+        return Err(AppError::Conflict(
+            match (assigned_run_id, agent_profile.clone()) {
+                (Some(assignee), _) if assignee != run_id => {
+                    // Either held by a live assignee, or (abandoned assignee) the
+                    // profile requirement is what failed.
+                    let abandoned: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM agent_run WHERE id = $1 AND status = 'abandoned')",
+                )
+                .bind(&assignee)
+                .fetch_one(pool)
+                .await?;
+                    match (abandoned, agent_profile) {
+                        (true, Some(profile)) => format!("task needs agent profile {profile}"),
+                        _ => format!("task is assigned to run {assignee}"),
+                    }
+                }
+                (_, Some(profile)) => format!("task needs agent profile {profile}"),
+                _ => "task claim changed; retry the request".into(),
+            },
+        ));
     }
     let held = sqlx::query_as::<_, TaskClaim>(
         "SELECT task_id, plan_id, agent_run_id, claimed_at, lease_expires_at, updated_at, lease_expires_at <= now() AS expired FROM plan_task_claim WHERE task_id=$1 AND plan_id=$2",
@@ -910,6 +966,141 @@ pub async fn transition_claimed_task(
     Ok((task, entry))
 }
 
+fn assignment_metadata(task_id: &str, assignment: &Assignment) -> serde_json::Value {
+    let mut fields = serde_json::Map::new();
+    if let Some(profile) = &assignment.agent_profile {
+        fields.insert("agentProfile".into(), serde_json::json!(profile));
+    }
+    if let Some(run) = &assignment.assignee_run_id {
+        fields.insert("assigneeRunId".into(), serde_json::json!(run));
+    }
+    serde_json::json!({ "operation": "task_assignment", "taskId": task_id, "assignment": fields })
+}
+
+fn assignment_body(assignment: &Assignment) -> String {
+    let mut parts = Vec::new();
+    match &assignment.agent_profile {
+        Some(Some(profile)) => parts.push(profile.clone()),
+        Some(None) => parts.push("profile cleared".to_owned()),
+        None => {}
+    }
+    match &assignment.assignee_run_id {
+        Some(Some(run)) => parts.push(format!("run {run}")),
+        Some(None) => parts.push("assignee cleared".to_owned()),
+        None => {}
+    }
+    format!("assigned to {}", parts.join(" / "))
+}
+
+/// Sets or clears a task's agent profile and/or assignee run and journals a
+/// `decision` entry authored by `assigner_run_id`. Retry-safe through
+/// `client_mutation_id`. The repo does not validate the profile against
+/// config; the service does.
+pub async fn assign_task(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+    assigner_run_id: &str,
+    assignment: Assignment,
+    client_mutation_id: &str,
+) -> AppResult<(PlanTask, CoordinationEntry)> {
+    if client_mutation_id.trim().is_empty() {
+        return Err(AppError::Validation("clientMutationId is required".into()));
+    }
+    if assignment.agent_profile.is_none() && assignment.assignee_run_id.is_none() {
+        return Err(AppError::Validation(
+            "agentProfile or assigneeRunId is required".into(),
+        ));
+    }
+    if let Some(Some(profile)) = &assignment.agent_profile
+        && profile.trim().is_empty()
+    {
+        return Err(AppError::Validation(
+            "agentProfile must not be empty".into(),
+        ));
+    }
+    if find_run(pool, user_id, plan_id, assigner_run_id)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::NotFound("Agent run".into()));
+    }
+    if let Some(Some(assignee)) = &assignment.assignee_run_id
+        && find_run(pool, user_id, plan_id, assignee).await?.is_none()
+    {
+        return Err(AppError::NotFound("Assignee run".into()));
+    }
+    let body = assignment_body(&assignment);
+    let metadata = assignment_metadata(task_id, &assignment);
+
+    let mut tx = pool.begin().await?;
+    // Serialise concurrent assigns (and retries) of one task.
+    let locked: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM plan_task t JOIN plan p ON p.id=t.plan_id AND p.user_id=$1 WHERE t.id=$2 AND t.plan_id=$3 FOR UPDATE OF t",
+    )
+    .bind(user_id)
+    .bind(task_id)
+    .bind(plan_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if locked.is_none() {
+        return Err(AppError::NotFound("Plan task".into()));
+    }
+    if let Some(existing) = load_entry_in_tx(&mut tx, assigner_run_id, client_mutation_id).await? {
+        if !same_transition_entry(&existing, plan_id, task_id, "decision", &body, &metadata) {
+            return Err(AppError::Conflict(
+                "clientMutationId was reused with a different task assignment".into(),
+            ));
+        }
+        let task = find_task_in_tx(&mut tx, user_id, plan_id, task_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+        tx.commit().await?;
+        return Ok((task, existing));
+    }
+
+    sqlx::query(
+        r#"UPDATE plan_task SET
+             agent_profile = CASE WHEN $3 THEN $4 ELSE agent_profile END,
+             assigned_run_id = CASE WHEN $5 THEN $6 ELSE assigned_run_id END,
+             updated_at = now()
+           WHERE id = $1 AND plan_id = $2"#,
+    )
+    .bind(task_id)
+    .bind(plan_id)
+    .bind(assignment.agent_profile.is_some())
+    .bind(assignment.agent_profile.clone().flatten())
+    .bind(assignment.assignee_run_id.is_some())
+    .bind(assignment.assignee_run_id.clone().flatten())
+    .execute(&mut *tx)
+    .await?;
+    let insert = format!(
+        "INSERT INTO coordination_entry (id,plan_id,task_id,author_run_id,kind,body,metadata,client_mutation_id) VALUES ($1,$2,$3,$4,'decision',$5,$6,$7) RETURNING {ENTRY_COLUMNS}"
+    );
+    let entry = sqlx::query_as::<_, CoordinationEntry>(&insert)
+        .bind(crate::new_id())
+        .bind(plan_id)
+        .bind(task_id)
+        .bind(assigner_run_id)
+        .bind(&body)
+        .bind(Json(metadata))
+        .bind(client_mutation_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE agent_run SET last_heartbeat_at = now() WHERE id = $1 AND plan_id = $2")
+        .bind(assigner_run_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    board_events::notify_in_tx(&mut tx, plan_id).await?;
+    let task = find_task_in_tx(&mut tx, user_id, plan_id, task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+    tx.commit().await?;
+    Ok((task, entry))
+}
+
 async fn find_task_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     user_id: &str,
@@ -986,27 +1177,31 @@ pub async fn claim_next_task(
     if find_run(pool, user_id, plan_id, run_id).await?.is_none() {
         return Err(AppError::NotFound("Agent run".into()));
     }
+    let candidate_sql = format!(
+        r#"SELECT t.id FROM plan_task t
+           LEFT JOIN plan_task_claim c ON c.task_id = t.id
+           WHERE t.plan_id = $1
+             AND t.status NOT IN ('done', 'skipped', 'blocked')
+             AND ($2::text IS NULL OR t.space_id IS NULL OR t.space_id = $2)
+             AND (c.task_id IS NULL OR c.lease_expires_at <= now())
+             AND {eligible}
+             AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
+                             JOIN plan_task dt ON dt.id = d.depends_on_task_id
+                             WHERE d.task_id = t.id AND dt.status NOT IN ('done', 'skipped'))
+           ORDER BY (t.assigned_run_id IS NOT NULL AND t.assigned_run_id = $3) DESC, t."order" ASC, t.id ASC
+           LIMIT 1
+           FOR UPDATE OF t SKIP LOCKED"#,
+        eligible = eligible_sql("$3")
+    );
     let mut tx = pool.begin().await?;
     let mut attempts = 0;
     let (task_id, claim) = loop {
-        let candidate: Option<String> = sqlx::query_scalar(
-            r#"SELECT t.id FROM plan_task t
-               LEFT JOIN plan_task_claim c ON c.task_id = t.id
-               WHERE t.plan_id = $1
-                 AND t.status NOT IN ('done', 'skipped', 'blocked')
-                 AND ($2::text IS NULL OR t.space_id IS NULL OR t.space_id = $2)
-                 AND (c.task_id IS NULL OR c.lease_expires_at <= now())
-                 AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
-                                 JOIN plan_task dt ON dt.id = d.depends_on_task_id
-                                 WHERE d.task_id = t.id AND dt.status NOT IN ('done', 'skipped'))
-               ORDER BY t."order" ASC, t.id ASC
-               LIMIT 1
-               FOR UPDATE OF t SKIP LOCKED"#,
-        )
-        .bind(plan_id)
-        .bind(space_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let candidate: Option<String> = sqlx::query_scalar(&candidate_sql)
+            .bind(plan_id)
+            .bind(space_id)
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+            .await?;
         let Some(task_id) = candidate else {
             tx.commit().await?;
             return Ok(None);

@@ -80,7 +80,7 @@ pub struct UpdatePlanBody {
     pub metadata: Option<serde_json::Value>,
 }
 
-fn deserialize_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn deserialize_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     T: serde::Deserialize<'de>,
     D: serde::Deserializer<'de>,

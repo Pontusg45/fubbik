@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::api::ApiClient;
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 10] = [
     "join_board",
     "read_board",
     "claim_task",
@@ -14,6 +14,7 @@ const NAMES: [&str; 9] = [
     "claim_next_task",
     "list_active_runs",
     "list_agent_profiles",
+    "assign_task",
 ];
 
 pub(crate) fn handles(name: &str) -> bool {
@@ -117,6 +118,18 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
             let active = api.get("/api/board/active", &query).await?;
             Ok(text_result(format_active_runs(&active)))
         }
+        "assign_task" => {
+            let plan_id = required(arguments, "planId")?;
+            let task_id = required(arguments, "taskId")?;
+            json_result(
+                api.send(
+                    Method::POST,
+                    &format!("/api/plans/{plan_id}/board/tasks/{task_id}/assign"),
+                    without(arguments, &["planId", "taskId"]),
+                )
+                .await?,
+            )
+        }
         "list_agent_profiles" => json_result(api.get("/api/agent-profiles", &[]).await?),
         _ => bail!("unknown coordination tool: {name}"),
     }
@@ -184,6 +197,14 @@ pub(crate) fn definitions() -> Vec<Value> {
             "list_active_runs",
             "List active agent runs across plans (optionally one space) with their live claims and unanswered question counts",
             object(json!({"spaceId":{"type":"string"}}), &[]),
+        ),
+        tool(
+            "assign_task",
+            "Assign a task to an agent profile and/or a specific run (orchestrator). Pass null for agentProfile or assigneeRunId to clear it; omit to leave it unchanged. Assigned tasks can only be claimed by the assignee; profile tasks only by runs whose capabilities include the profile",
+            object(
+                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"runId":{"type":"string","description":"The assigning (orchestrator) run"},"agentProfile":{"type":["string","null"]},"assigneeRunId":{"type":["string","null"]},"clientMutationId":{"type":"string"}}),
+                &["planId", "taskId", "runId", "clientMutationId"],
+            ),
         ),
         tool(
             "list_agent_profiles",
@@ -468,5 +489,30 @@ mod tests {
 
         // Then the structured API response is preserved
         assert_eq!(result["structuredContent"]["task"]["status"], "done");
+    }
+
+    #[tokio::test]
+    async fn assign_task_removes_path_identifiers_and_keeps_nulls() {
+        // Given an assign endpoint expecting the mutation fields only
+        let api = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path(
+                "/api/plans/plan-1/board/tasks/task-1/assign",
+            ))
+            .and(wiremock::matchers::body_json(
+                json!({"runId":"run-1","agentProfile":null,"assigneeRunId":"run-2","clientMutationId":"m-1"}),
+            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(json!({"task":{"id":"task-1"},"entry":{"kind":"decision"}})),
+            )
+            .mount(&api)
+            .await;
+
+        // When the assign tool runs
+        let result = call(&ApiClient::new(api.uri()), "assign_task", &json!({"planId":"plan-1","taskId":"task-1","runId":"run-1","agentProfile":null,"assigneeRunId":"run-2","clientMutationId":"m-1"})).await.unwrap();
+
+        // Then the API response is preserved
+        assert_eq!(result["structuredContent"]["entry"]["kind"], "decision");
     }
 }

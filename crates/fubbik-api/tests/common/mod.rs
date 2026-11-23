@@ -45,6 +45,24 @@ impl TestApp {
         }
     }
 
+    pub fn with_agent_profiles(pool: sqlx::PgPool, toml: &str) -> Self {
+        let state = fubbik_api::AppState {
+            pool,
+            implicit_dev_session: false,
+            better_auth_secret: "test-secret".into(),
+            ai: fubbik_ai::OllamaClient::new("http://127.0.0.1:1"),
+            rate_limiter: Default::default(),
+            features: Default::default(),
+            agent_profiles: fubbik_config::Config::from_toml_str(toml)
+                .expect("test profiles must parse")
+                .agents,
+            background: Default::default(),
+        };
+        Self {
+            router: fubbik_api::router(state),
+        }
+    }
+
     pub async fn signup(&self, email: &str, name: &str) -> TestUser {
         let response = self
             .request(

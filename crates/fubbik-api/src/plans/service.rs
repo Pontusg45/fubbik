@@ -682,7 +682,7 @@ pub async fn create_task(
 /// `"updated"` — matching Node's `ctx.body.status !== undefined ?
 /// "status_changed" : "updated"` (`tasks.ts:128`).
 /// 400 when `name` is set but not a configured agent profile.
-fn validate_agent_profile(
+pub(crate) fn validate_agent_profile(
     profiles: &fubbik_config::AgentProfiles,
     name: Option<&str>,
 ) -> AppResult<()> {

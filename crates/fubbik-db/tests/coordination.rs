@@ -939,3 +939,202 @@ async fn reading_the_board_with_a_run_id_is_a_heartbeat_and_revives_abandoned_ru
     assert_eq!(status, "active");
     assert!(fresh);
 }
+
+async fn run_with_caps(
+    pool: &sqlx::PgPool,
+    user_id: &str,
+    plan_id: &str,
+    handle: &str,
+    caps: &[&str],
+) -> coordination::AgentRun {
+    coordination::join_run(
+        pool,
+        user_id,
+        plan_id,
+        coordination::JoinRun {
+            handle: handle.into(),
+            parent_run_id: None,
+            external_key: Some(format!("test/{handle}")),
+            capabilities: caps.iter().map(|c| c.to_string()).collect(),
+            metadata: serde_json::json!({}),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn set_profile(pool: &sqlx::PgPool, task_id: &str, profile: &str) {
+    sqlx::query("UPDATE plan_task SET agent_profile = $2 WHERE id = $1")
+        .bind(task_id)
+        .bind(profile)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn set_assignee(pool: &sqlx::PgPool, task_id: &str, run_id: &str) {
+    sqlx::query("UPDATE plan_task SET assigned_run_id = $2 WHERE id = $1")
+        .bind(task_id)
+        .bind(run_id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn assigned_task_only_claimable_by_assignee(pool: sqlx::PgPool) {
+    // Given a task assigned to run A
+    let (user_id, plan_id, task_id) = board(&pool, "assigned-only").await;
+    let a = run(&pool, &user_id, &plan_id, "a").await;
+    let b = run(&pool, &user_id, &plan_id, "b").await;
+    set_assignee(&pool, &task_id, &a.id).await;
+    // When run B tries to claim it
+    let err = coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &b.id, 600)
+        .await
+        .unwrap_err();
+    // Then it conflicts, claim_next skips it, and A can claim it
+    assert!(conflict_message(err).contains("assigned to run"));
+    let next = coordination::claim_next_task(&pool, &user_id, &plan_id, &b.id, 600, None)
+        .await
+        .unwrap();
+    assert!(next.is_none());
+    coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &a.id, 600)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn profile_task_needs_matching_capability(pool: sqlx::PgPool) {
+    // Given a task that needs the sonnet profile
+    let (user_id, plan_id, task_id) = board(&pool, "profile-cap").await;
+    set_profile(&pool, &task_id, "sonnet").await;
+    let haiku = run_with_caps(&pool, &user_id, &plan_id, "h", &["haiku"]).await;
+    let sonnet = run_with_caps(&pool, &user_id, &plan_id, "s", &["sonnet"]).await;
+    // When a haiku run asks for work
+    let none = coordination::claim_next_task(&pool, &user_id, &plan_id, &haiku.id, 600, None)
+        .await
+        .unwrap();
+    let err = coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &haiku.id, 600)
+        .await
+        .unwrap_err();
+    // Then it gets nothing, while the sonnet run gets the task
+    assert!(none.is_none());
+    let msg = conflict_message(err);
+    assert!(msg.contains("needs agent profile sonnet"), "{msg}");
+    let got = coordination::claim_next_task(&pool, &user_id, &plan_id, &sonnet.id, 600, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(got.1.id, task_id);
+}
+
+#[sqlx::test]
+async fn claim_next_prefers_tasks_assigned_to_caller(pool: sqlx::PgPool) {
+    // Given an unassigned task at order 1 and a task at order 2 assigned to the caller
+    let (user_id, plan_id, first) = board(&pool, "prefer-assigned").await;
+    let second = task(&pool, &user_id, &plan_id, "Second").await;
+    let me = run(&pool, &user_id, &plan_id, "me").await;
+    set_assignee(&pool, &second, &me.id).await;
+    // When
+    let got = coordination::claim_next_task(&pool, &user_id, &plan_id, &me.id, 600, None)
+        .await
+        .unwrap()
+        .unwrap();
+    // Then the assigned task wins over the lower-order one
+    assert_eq!(got.1.id, second);
+    assert_ne!(got.1.id, first);
+}
+
+#[sqlx::test]
+async fn task_assigned_to_abandoned_run_is_claimable_again(pool: sqlx::PgPool) {
+    // Given a task assigned to a run that was abandoned
+    let (user_id, plan_id, task_id) = board(&pool, "abandoned-assignee").await;
+    let dead = run(&pool, &user_id, &plan_id, "dead").await;
+    let other = run(&pool, &user_id, &plan_id, "other").await;
+    set_assignee(&pool, &task_id, &dead.id).await;
+    sqlx::query("UPDATE agent_run SET status = 'abandoned' WHERE id = $1")
+        .bind(&dead.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // When another run asks for work
+    let got = coordination::claim_next_task(&pool, &user_id, &plan_id, &other.id, 600, None)
+        .await
+        .unwrap()
+        .unwrap();
+    // Then it gets the task
+    assert_eq!(got.1.id, task_id);
+}
+
+#[sqlx::test]
+async fn claim_next_honours_profile_not_in_config(pool: sqlx::PgPool) {
+    // Given a task whose profile is no longer configured anywhere
+    let (user_id, plan_id, task_id) = board(&pool, "retired-profile").await;
+    set_profile(&pool, &task_id, "retired").await;
+    let agent = run_with_caps(&pool, &user_id, &plan_id, "r", &["retired"]).await;
+    // When a run carrying that capability asks for work
+    let got = coordination::claim_next_task(&pool, &user_id, &plan_id, &agent.id, 600, None)
+        .await
+        .unwrap()
+        .unwrap();
+    // Then the repo layer does not consult config and hands it over
+    assert_eq!(got.1.id, task_id);
+}
+
+#[sqlx::test]
+async fn assign_writes_decision_entry(pool: sqlx::PgPool) {
+    // Given an orchestrator run and a worker run
+    let (user_id, plan_id, task_id) = board(&pool, "assign-entry").await;
+    let boss = run(&pool, &user_id, &plan_id, "boss").await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let assignment = || coordination::Assignment {
+        agent_profile: Some(Some("sonnet".into())),
+        assignee_run_id: Some(Some(worker.id.clone())),
+    };
+    // When the task is assigned
+    let (task, entry) = coordination::assign_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        assignment(),
+        "m1",
+    )
+    .await
+    .unwrap();
+    // Then the task and a decision entry record it, and a retry returns the same entry
+    assert_eq!(task.agent_profile.as_deref(), Some("sonnet"));
+    assert_eq!(task.assigned_run_id.as_deref(), Some(worker.id.as_str()));
+    assert_eq!(entry.kind, "decision");
+    assert_eq!(entry.metadata.0["assignment"]["agentProfile"], "sonnet");
+    let (_, again) = coordination::assign_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        assignment(),
+        "m1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.id, entry.id);
+    // And null clears while absent leaves unchanged
+    let (cleared, _) = coordination::assign_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Assignment {
+            agent_profile: Some(None),
+            assignee_run_id: None,
+        },
+        "m2",
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared.agent_profile, None);
+    assert_eq!(cleared.assigned_run_id.as_deref(), Some(worker.id.as_str()));
+}

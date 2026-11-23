@@ -3,9 +3,10 @@ use fubbik_db::repo::coordination;
 use sqlx::PgPool;
 
 use super::dto::{
-    AckRunBody, ActiveRunsResponse, BoardCursor, BoardPlan, BoardQuery, BoardSnapshot, BoardTask,
-    ClaimAction, ClaimBody, ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody,
-    JoinRunBody, MAX_WAIT_SECONDS, TransitionTaskBody, TransitionTaskResponse,
+    AckRunBody, ActiveRunsResponse, AssignTaskBody, BoardCursor, BoardPlan, BoardQuery,
+    BoardSnapshot, BoardTask, ClaimAction, ClaimBody, ClaimNextBody, ClaimNextResponse,
+    ClaimResponse, CreateEntryBody, JoinRunBody, MAX_WAIT_SECONDS, TransitionTaskBody,
+    TransitionTaskResponse,
 };
 
 pub async fn join(
@@ -148,6 +149,34 @@ pub async fn transition(
         &body.run_id,
         &body.status,
         body.note.as_deref(),
+        &body.client_mutation_id,
+    )
+    .await?;
+    Ok(TransitionTaskResponse { task, entry })
+}
+
+pub async fn assign(
+    pool: &PgPool,
+    profiles: &fubbik_config::AgentProfiles,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+    body: AssignTaskBody,
+) -> AppResult<TransitionTaskResponse> {
+    crate::plans::service::validate_agent_profile(
+        profiles,
+        body.agent_profile.as_ref().and_then(|p| p.as_deref()),
+    )?;
+    let (task, entry) = coordination::assign_task(
+        pool,
+        user_id,
+        plan_id,
+        task_id,
+        &body.run_id,
+        coordination::Assignment {
+            agent_profile: body.agent_profile,
+            assignee_run_id: body.assignee_run_id,
+        },
         &body.client_mutation_id,
     )
     .await?;

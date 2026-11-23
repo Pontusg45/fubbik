@@ -7608,6 +7608,63 @@
         }
       }
     },
+    "/api/plans/{planId}/board/tasks/{taskId}/assign": {
+      "post": {
+        "tags": [
+          "crate::coordination::routes"
+        ],
+        "operationId": "assign_task",
+        "parameters": [
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransitionTaskResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/plans/{planId}/board/tasks/{taskId}/claim": {
       "post": {
         "tags": [
@@ -11605,6 +11662,35 @@
           "dashed",
           "dotted"
         ]
+      },
+      "AssignTaskBody": {
+        "type": "object",
+        "description": "Body of `POST .../board/tasks/{taskId}/assign`. For `agentProfile` and\n`assigneeRunId`: absent leaves the field unchanged, `null` clears it.",
+        "required": [
+          "runId",
+          "clientMutationId"
+        ],
+        "properties": {
+          "agentProfile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assigneeRunId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clientMutationId": {
+            "type": "string"
+          },
+          "runId": {
+            "type": "string",
+            "description": "The run making the assignment (the orchestrator)."
+          }
+        }
       },
       "BatchCreateBody": {
         "type": "object",
