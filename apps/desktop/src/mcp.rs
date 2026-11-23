@@ -22,6 +22,8 @@ use serde_json::{Value, json};
 
 use crate::supervisor::Supervisor;
 
+mod sessions;
+
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// What the UI last published.
@@ -198,6 +200,31 @@ fn base_tools() -> Value {
             "description": "The computer the app runs on: CPU use (total, per core, load average), memory and swap, free disk space, battery, network rates, uptime, the busiest processes by CPU and memory, and which process listens on which TCP port.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "start_task_session",
+            "description": "Start a worker agent session on a plan task: a new worktree (by default), a board run joined as a child of parentRunId, the task claimed, and the agent running in a detached tmux session. Needs Settings → Allow agents to start sessions. Refused when the profile is at its maxParallel or memory is low.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": repo,
+                    "planId": { "type": "string" },
+                    "taskId": { "type": "string" },
+                    "parentRunId": { "type": "string", "description": "Your own board run id (join_board)" },
+                    "profile": { "type": "string", "description": "Agent profile from fubbik.toml (default: claude)" },
+                    "newWorktree": { "type": "boolean", "description": "Work in a new git worktree (default true)" }
+                },
+                "required": ["repo", "planId", "taskId", "parentRunId"]
+            }
+        },
+        {
+            "name": "stop_task_session",
+            "description": "Stop a worker session started by start_task_session: kills its tmux session, marks its board run abandoned and releases its task claim.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "sessionId": { "type": "string" } },
+                "required": ["sessionId"]
+            }
         },
         {
             "name": "get_builtin_server",
@@ -440,6 +467,8 @@ fn call_tool_in(state: Published, name: &str, args: &Value) -> Result<Value, Str
                 "backups": root.join("backups"),
             }))
         }
+        "start_task_session" => sessions::start(&sessions::Live, &state.repos, args),
+        "stop_task_session" => sessions::stop(&sessions::Live, args),
         other => crate::mcp_more::call(&state.repos, other, args)
             .unwrap_or_else(|| Err(format!("unknown tool: {other}"))),
     }

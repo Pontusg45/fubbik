@@ -61,6 +61,10 @@ pub struct AppConfig {
     /// only). Off unless turned on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub env_check: bool,
+    /// Lets agents start and stop worker sessions through the MCP tools
+    /// `start_task_session` / `stop_task_session`. Off unless turned on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_agent_sessions: bool,
     /// The menu bar item; on unless `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub menu_bar: Option<bool>,

@@ -72,8 +72,6 @@ pub enum Mode {
     /// A person watches: the worker proposes a plan first.
     Interactive,
     /// Started by an orchestrator run: work autonomously, report to the parent.
-    // Constructed by the MCP start_task_session tool (next task).
-    #[allow(dead_code)]
     Dispatched { parent_run_id: String },
 }
 
@@ -82,6 +80,8 @@ pub enum Mode {
 pub struct AgentProfileView {
     pub name: String,
     pub command: String,
+    /// Most sessions of this profile at once.
+    pub max_parallel: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -141,10 +141,7 @@ pub fn build_prompt(a: &Assignment) -> String {
 pub struct Started {
     pub cwd: PathBuf,
     pub command: String,
-    // Read by the MCP start_task_session tool (next task).
-    #[allow(dead_code)]
     pub session_id: String,
-    #[allow(dead_code)]
     pub run_id: Option<String>,
 }
 
@@ -368,6 +365,7 @@ mod tests {
             name: "sonnet".into(),
             command: "claude --model sonnet --session-id {session_id} \"$(cat '{prompt_file}')\""
                 .into(),
+            max_parallel: 2,
         };
 
         // When

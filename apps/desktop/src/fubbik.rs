@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Space {
@@ -793,6 +793,45 @@ impl FubbikClient {
         opt(&run, "id").ok_or_else(|| "the board returned no run id".into())
     }
 
+    pub fn plan_detail(&self, plan_id: &str) -> Result<PlanDetail, String> {
+        self.get_json(&format!("/api/plans/{plan_id}"), &[])?
+            .map(|v| parse_plan_detail(&v))
+            .ok_or_else(|| format!("no plan {plan_id}"))
+    }
+
+    pub fn agent_profiles(&self) -> Result<Vec<crate::agent_task::AgentProfileView>, String> {
+        let body = self
+            .get_json("/api/agent-profiles", &[])?
+            .unwrap_or(Value::Null);
+        Ok(items(&body, Some("profiles"))
+            .filter_map(|p| {
+                Some(crate::agent_task::AgentProfileView {
+                    name: opt(p, "name")?,
+                    command: s(p, "command"),
+                    max_parallel: p["maxParallel"].as_u64().unwrap_or(1) as usize,
+                })
+            })
+            .collect())
+    }
+
+    pub fn release_task(&self, plan_id: &str, task_id: &str, run_id: &str) -> Result<(), String> {
+        self.post(
+            &format!("/api/plans/{plan_id}/board/tasks/{task_id}/claim"),
+            json!({ "runId": run_id, "action": "release" }),
+        )
+        .map(|_| ())
+    }
+
+    /// Marks a run's status. `throughSequence` 0 never moves its cursor back
+    /// (the server keeps the greater).
+    pub fn ack_run(&self, plan_id: &str, run_id: &str, status: &str) -> Result<(), String> {
+        self.post(
+            &format!("/api/plans/{plan_id}/board/runs/{run_id}/ack"),
+            json!({ "throughSequence": 0, "status": status }),
+        )
+        .map(|_| ())
+    }
+
     pub fn claim_task(&self, plan_id: &str, task_id: &str, run_id: &str) -> Result<(), String> {
         self.post(
             &format!("/api/plans/{plan_id}/board/tasks/{task_id}/claim"),
@@ -1206,11 +1245,13 @@ mod tests {
             Some("2026-10-30T10:00:00Z")
         );
         assert_eq!(plan.tasks[0].link.branch.as_deref(), Some("task/a"));
-        assert!(plan.tasks[0]
-            .metadata_raw
-            .as_deref()
-            .unwrap()
-            .contains("\"other\":1"));
+        assert!(
+            plan.tasks[0]
+                .metadata_raw
+                .as_deref()
+                .unwrap()
+                .contains("\"other\":1")
+        );
     }
 
     #[test]
@@ -1323,12 +1364,14 @@ mod tests {
         assert_eq!(k.requirements, ReqStats::default());
         assert!(k.matrices.is_empty() && k.features.is_empty());
         let log = log.lock().unwrap();
-        assert!(log
-            .iter()
-            .any(|r| r.starts_with("GET /api/chunks?") && r.contains("enrichment=missing")));
-        assert!(log
-            .iter()
-            .any(|r| r.starts_with("GET /api/requirements?") && r.contains("status=failing")));
+        assert!(
+            log.iter()
+                .any(|r| r.starts_with("GET /api/chunks?") && r.contains("enrichment=missing"))
+        );
+        assert!(
+            log.iter()
+                .any(|r| r.starts_with("GET /api/requirements?") && r.contains("status=failing"))
+        );
     }
 
     #[test]

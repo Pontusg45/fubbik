@@ -964,6 +964,10 @@ impl Workspace {
                 self.save_config();
                 self.sync_menu_bar();
             }
+            Command::SetAllowAgentSessions(on) => {
+                self.config.allow_agent_sessions = on;
+                self.save_config();
+            }
             Command::SetEnvCheck(on) => {
                 self.config.env_check = on;
                 self.env_drift.borrow_mut().clear();

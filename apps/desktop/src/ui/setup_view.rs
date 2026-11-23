@@ -522,9 +522,33 @@ impl Workspace {
     /// Settings → app switches that have no other home: the menu bar item.
     fn render_app_switches(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let menu_bar = self.config.menu_bar != Some(false);
+        let allow = self.config.allow_agent_sessions;
         section(
             "App",
             vec![
+                row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(div().text_sm().child("Allow agents to start sessions"))
+                            .child(muted(
+                                "Lets the main AI start and stop worker agent sessions (start_task_session) from the MCP server. Off by default.",
+                            )),
+                    )
+                    .child(
+                        super::widgets::switch("allow-agent-sessions", allow).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.run(
+                                    super::palette::Command::SetAllowAgentSessions(!allow),
+                                    cx,
+                                )
+                            }),
+                        ),
+                    )
+                    .into_any_element(),
                 row()
                     .child(
                         div()
