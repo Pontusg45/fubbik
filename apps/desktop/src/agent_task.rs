@@ -194,37 +194,55 @@ pub fn start(
             &capabilities,
         )
         .ok();
-    if let Some(run) = &run_id {
-        client.claim_task(&plan.id, &task.id, run)?;
-        let where_ = cwd
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        client.transition_task(
-            &plan.id,
-            &task.id,
-            run,
-            "in_progress",
-            &format!("Started from fubbik desktop in {where_}"),
-        )?;
-    }
-    let context = client.context_for_plan(&plan.id).unwrap_or_default();
-    let prompt = build_prompt(&Assignment {
-        plan,
-        task,
-        run_id: run_id.as_deref(),
-        context: &context,
-        mode: &opts.mode,
-    });
+    let mut claimed = false;
+    let mut after_join = || -> Result<String, String> {
+        if let Some(run) = &run_id {
+            client.claim_task(&plan.id, &task.id, run)?;
+            claimed = true;
+            let where_ = cwd
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            client.transition_task(
+                &plan.id,
+                &task.id,
+                run,
+                "in_progress",
+                &format!("Started from fubbik desktop in {where_}"),
+            )?;
+        }
+        let context = client.context_for_plan(&plan.id).unwrap_or_default();
+        let prompt = build_prompt(&Assignment {
+            plan,
+            task,
+            run_id: run_id.as_deref(),
+            context: &context,
+            mode: &opts.mode,
+        });
 
-    let prompt_file = std::env::temp_dir().join(format!("fubbik-task-{session_id}.md"));
-    std::fs::write(&prompt_file, prompt).map_err(|e| e.to_string())?;
-    let command = match &opts.profile {
-        Some(profile) => command_for(profile, &session_id, &prompt_file),
-        None => format!(
-            "claude --session-id {session_id} \"$(cat '{}')\"",
-            prompt_file.display()
-        ),
+        let prompt_file = std::env::temp_dir().join(format!("fubbik-task-{session_id}.md"));
+        std::fs::write(&prompt_file, prompt).map_err(|e| e.to_string())?;
+        let command = match &opts.profile {
+            Some(profile) => command_for(profile, &session_id, &prompt_file),
+            None => format!(
+                "claude --session-id {session_id} \"$(cat '{}')\"",
+                prompt_file.display()
+            ),
+        };
+        Ok(command)
+    };
+    let command = match after_join() {
+        Ok(command) => command,
+        Err(e) => {
+            // Give back what the run took, so the task is not stuck claimed.
+            if let Some(run) = &run_id {
+                if claimed {
+                    let _ = client.release_task(&plan.id, &task.id, run);
+                }
+                let _ = client.ack_run(&plan.id, run, "abandoned");
+            }
+            return Err(e);
+        }
     };
     Ok(Started {
         cwd,

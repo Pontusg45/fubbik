@@ -26,6 +26,8 @@ pub struct Meta {
 
 pub trait Backend {
     fn allowed(&self) -> bool;
+    /// The server's enabled feature groups.
+    fn capabilities(&self) -> Result<Vec<String>, String>;
     fn profiles(&self) -> Result<Vec<AgentProfileView>, String>;
     fn plan_detail(&self, plan_id: &str) -> Result<PlanDetail, String>;
     /// Free memory, when it has been measured.
@@ -53,6 +55,9 @@ pub fn start(backend: &dyn Backend, repos: &[Value], args: &Value) -> Result<Val
             "starting agent sessions is off: turn on Settings → Allow agents to start sessions"
                 .into(),
         );
+    }
+    if !backend.capabilities()?.iter().any(|f| f == "coordination") {
+        return Err("the coordination feature is off on this fubbik server".into());
     }
     let profile_name = arg("profile").unwrap_or(BUILTIN_PROFILE);
     if profile_name == "human" {
@@ -194,6 +199,10 @@ impl Backend for Live {
             .is_ok_and(|c| c.allow_agent_sessions)
     }
 
+    fn capabilities(&self) -> Result<Vec<String>, String> {
+        Self::client().capabilities()
+    }
+
     fn profiles(&self) -> Result<Vec<AgentProfileView>, String> {
         Self::client().agent_profiles()
     }
@@ -229,15 +238,22 @@ impl Backend for Live {
             return Err("tmux is not installed".into());
         }
         let server = Self::server();
-        crate::tmux::create(&server, name, cwd, name, Some(command))?;
+        let created = crate::tmux::create(&server, name, cwd, name, Some(command));
         let value = format!(
             "{}|{}|{}",
             meta.plan_id,
             meta.task_id,
             meta.run_id.as_deref().unwrap_or("")
         );
-        let _ = crate::tmux::command(&server, &["set-option", "-t", name, META_OPTION, &value]);
-        Ok(())
+        // The meta is what lets stop clean up: without it the launch failed.
+        let result = created.and_then(|()| {
+            crate::tmux::command(&server, &["set-option", "-t", name, META_OPTION, &value])
+                .map(|_| ())
+        });
+        if result.is_err() {
+            let _ = crate::tmux::kill(&server, name);
+        }
+        result
     }
 
     fn meta(&self, name: &str) -> Option<Meta> {
@@ -280,6 +296,7 @@ mod tests {
 
     struct Stub {
         allowed: bool,
+        capabilities: Result<Vec<String>, String>,
         profiles: Vec<AgentProfileView>,
         sessions: Vec<String>,
         free: Option<u64>,
@@ -291,6 +308,7 @@ mod tests {
         fn new() -> Self {
             Stub {
                 allowed: true,
+                capabilities: Ok(vec!["plans".into(), "coordination".into()]),
                 profiles: vec![AgentProfileView {
                     name: "sonnet".into(),
                     command: "claude --session-id {session_id}".into(),
@@ -310,6 +328,9 @@ mod tests {
     impl Backend for Stub {
         fn allowed(&self) -> bool {
             self.allowed
+        }
+        fn capabilities(&self) -> Result<Vec<String>, String> {
+            self.capabilities.clone()
         }
         fn profiles(&self) -> Result<Vec<AgentProfileView>, String> {
             Ok(self.profiles.clone())
@@ -397,6 +418,25 @@ mod tests {
         assert_eq!(
             err,
             "starting agent sessions is off: turn on Settings → Allow agents to start sessions"
+        );
+        assert!(stub.called().is_empty());
+    }
+
+    #[test]
+    fn start_refused_when_coordination_off() {
+        let stub = Stub {
+            capabilities: Ok(vec!["plans".into()]),
+            ..Stub::new()
+        };
+        let err = start(&stub, &repos(), &args("sonnet")).unwrap_err();
+        assert_eq!(err, "the coordination feature is off on this fubbik server");
+        let stub = Stub {
+            capabilities: Err("connection refused".into()),
+            ..Stub::new()
+        };
+        assert_eq!(
+            start(&stub, &repos(), &args("sonnet")).unwrap_err(),
+            "connection refused"
         );
         assert!(stub.called().is_empty());
     }
