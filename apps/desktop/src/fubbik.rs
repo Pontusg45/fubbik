@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Space {
@@ -782,11 +782,14 @@ impl FubbikClient {
         handle: &str,
         external_key: &str,
         metadata: Value,
+        parent_run_id: Option<&str>,
+        capabilities: &[String],
     ) -> Result<String, String> {
-        let run = self.post(
-            &format!("/api/plans/{plan_id}/board/runs"),
-            json!({ "handle": handle, "externalKey": external_key, "capabilities": ["code"], "metadata": metadata }),
-        )?;
+        let mut body = json!({ "handle": handle, "externalKey": external_key, "capabilities": capabilities, "metadata": metadata });
+        if let Some(parent) = parent_run_id {
+            body["parentRunId"] = json!(parent);
+        }
+        let run = self.post(&format!("/api/plans/{plan_id}/board/runs"), body)?;
         opt(&run, "id").ok_or_else(|| "the board returned no run id".into())
     }
 
@@ -1203,13 +1206,11 @@ mod tests {
             Some("2026-10-30T10:00:00Z")
         );
         assert_eq!(plan.tasks[0].link.branch.as_deref(), Some("task/a"));
-        assert!(
-            plan.tasks[0]
-                .metadata_raw
-                .as_deref()
-                .unwrap()
-                .contains("\"other\":1")
-        );
+        assert!(plan.tasks[0]
+            .metadata_raw
+            .as_deref()
+            .unwrap()
+            .contains("\"other\":1"));
     }
 
     #[test]
@@ -1322,14 +1323,12 @@ mod tests {
         assert_eq!(k.requirements, ReqStats::default());
         assert!(k.matrices.is_empty() && k.features.is_empty());
         let log = log.lock().unwrap();
-        assert!(
-            log.iter()
-                .any(|r| r.starts_with("GET /api/chunks?") && r.contains("enrichment=missing"))
-        );
-        assert!(
-            log.iter()
-                .any(|r| r.starts_with("GET /api/requirements?") && r.contains("status=failing"))
-        );
+        assert!(log
+            .iter()
+            .any(|r| r.starts_with("GET /api/chunks?") && r.contains("enrichment=missing")));
+        assert!(log
+            .iter()
+            .any(|r| r.starts_with("GET /api/requirements?") && r.contains("status=failing")));
     }
 
     #[test]
@@ -1354,7 +1353,7 @@ mod tests {
 
         // When
         let run = client
-            .join_run("p1", "claude-1", "sess", json!({}))
+            .join_run("p1", "claude-1", "sess", json!({}), None, &[])
             .unwrap();
         client.claim_task("p1", "t1", &run).unwrap();
         client

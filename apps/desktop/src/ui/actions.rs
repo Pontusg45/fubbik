@@ -122,7 +122,12 @@ impl Workspace {
         self.show_info(format!("Starting Claude on “{}”…", task.title));
         self.refresh_worktrees = true;
         let work = cx.background_executor().spawn(async move {
-            agent_task::start(&client, &path, &plan, &task, new_worktree).map(|s| (s, task.title))
+            let opts = agent_task::StartOptions {
+                new_worktree,
+                mode: agent_task::Mode::Interactive,
+                profile: None,
+            };
+            agent_task::start(&client, &path, &plan, &task, &opts).map(|s| (s, task.title))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;

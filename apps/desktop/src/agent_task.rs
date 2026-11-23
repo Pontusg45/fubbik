@@ -63,6 +63,40 @@ pub struct Assignment<'a> {
     /// None when the coordination board is off.
     pub run_id: Option<&'a str>,
     pub context: &'a str,
+    pub mode: &'a Mode,
+}
+
+/// How a task session is driven.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// A person watches: the worker proposes a plan first.
+    Interactive,
+    /// Started by an orchestrator run: work autonomously, report to the parent.
+    // Constructed by the MCP start_task_session tool (next task).
+    #[allow(dead_code)]
+    Dispatched { parent_run_id: String },
+}
+
+/// An agent profile from `GET /api/agent-profiles`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentProfileView {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct StartOptions {
+    pub new_worktree: bool,
+    pub mode: Mode,
+    pub profile: Option<AgentProfileView>,
+}
+
+/// The profile's command with `{session_id}` and `{prompt_file}` filled in.
+pub fn command_for(profile: &AgentProfileView, session_id: &str, prompt_file: &Path) -> String {
+    profile
+        .command
+        .replace("{session_id}", session_id)
+        .replace("{prompt_file}", &prompt_file.display().to_string())
 }
 
 pub fn build_prompt(a: &Assignment) -> String {
@@ -92,7 +126,14 @@ pub fn build_prompt(a: &Assignment) -> String {
             a.context.trim()
         ));
     }
-    prompt.push_str("\nStart by reading the relevant code, then propose a short plan before changing anything.\n");
+    match a.mode {
+        Mode::Interactive => prompt.push_str(
+            "\nStart by reading the relevant code, then propose a short plan before changing anything.\n",
+        ),
+        Mode::Dispatched { parent_run_id } => prompt.push_str(&format!(
+            "\nWork until every acceptance criterion holds; do not wait for approval. Ask questions with write_board_entry(kind=question, recipientRunId={parent_run_id}) and keep working on something else while you wait (read_board with waitSeconds). When finished, write a handoff entry (what changed, where, how you verified it) and move the task to done with update_board_task.\n"
+        )),
+    }
     prompt
 }
 
@@ -100,6 +141,11 @@ pub fn build_prompt(a: &Assignment) -> String {
 pub struct Started {
     pub cwd: PathBuf,
     pub command: String,
+    // Read by the MCP start_task_session tool (next task).
+    #[allow(dead_code)]
+    pub session_id: String,
+    #[allow(dead_code)]
+    pub run_id: Option<String>,
 }
 
 /// Everything after the click but the launch, blocking: the worktree, the
@@ -109,9 +155,9 @@ pub fn start(
     repo: &Path,
     plan: &PlanDetail,
     task: &Task,
-    new_worktree: bool,
+    opts: &StartOptions,
 ) -> Result<Started, String> {
-    let cwd = if new_worktree {
+    let cwd = if opts.new_worktree {
         // Main's commit now: a merged branch whose tip moved past it means
         // the task's work landed (see `worktree::task_merged`).
         let base_commit = worktree::head(repo).ok();
@@ -136,8 +182,20 @@ pub fn start(
         "worktree": cwd.to_string_lossy(),
     });
     // The board is optional: with `coordination` off the session still starts.
+    let parent = match &opts.mode {
+        Mode::Interactive => None,
+        Mode::Dispatched { parent_run_id } => Some(parent_run_id.as_str()),
+    };
+    let capabilities: Vec<String> = opts.profile.iter().map(|p| p.name.clone()).collect();
     let run_id = client
-        .join_run(&plan.id, &handle, &session_id, metadata)
+        .join_run(
+            &plan.id,
+            &handle,
+            &session_id,
+            metadata,
+            parent,
+            &capabilities,
+        )
         .ok();
     if let Some(run) = &run_id {
         client.claim_task(&plan.id, &task.id, run)?;
@@ -159,15 +217,24 @@ pub fn start(
         task,
         run_id: run_id.as_deref(),
         context: &context,
+        mode: &opts.mode,
     });
 
     let prompt_file = std::env::temp_dir().join(format!("fubbik-task-{session_id}.md"));
     std::fs::write(&prompt_file, prompt).map_err(|e| e.to_string())?;
-    let command = format!(
-        "claude --session-id {session_id} \"$(cat '{}')\"",
-        prompt_file.display()
-    );
-    Ok(Started { cwd, command })
+    let command = match &opts.profile {
+        Some(profile) => command_for(profile, &session_id, &prompt_file),
+        None => format!(
+            "claude --session-id {session_id} \"$(cat '{}')\"",
+            prompt_file.display()
+        ),
+    };
+    Ok(Started {
+        cwd,
+        command,
+        session_id,
+        run_id,
+    })
 }
 
 #[cfg(test)]
@@ -228,6 +295,7 @@ mod tests {
             task: &task,
             run_id: Some("r9"),
             context: "## Conventions\nUse AppError",
+            mode: &Mode::Interactive,
         });
 
         // Then
@@ -250,9 +318,65 @@ mod tests {
             task: &task,
             run_id: None,
             context: "",
+            mode: &Mode::Interactive,
         });
 
         // Then
         assert!(!prompt.contains("update_board_task"));
+    }
+
+    fn prompt_in(mode: Mode) -> String {
+        let plan = PlanDetail::default();
+        let task = task("Prune");
+        build_prompt(&Assignment {
+            plan: &plan,
+            task: &task,
+            run_id: Some("r9"),
+            context: "",
+            mode: &mode,
+        })
+    }
+
+    #[test]
+    fn dispatched_prompt_reports_to_parent() {
+        // When
+        let prompt = prompt_in(Mode::Dispatched {
+            parent_run_id: "parent-1".into(),
+        });
+
+        // Then
+        assert!(prompt.contains("recipientRunId=parent-1"));
+        assert!(prompt.contains("handoff"));
+        assert!(!prompt.contains("propose a short plan"));
+    }
+
+    #[test]
+    fn interactive_prompt_unchanged() {
+        // When
+        let prompt = prompt_in(Mode::Interactive);
+
+        // Then
+        assert!(prompt.ends_with(
+            "Start by reading the relevant code, then propose a short plan before changing anything.\n"
+        ));
+    }
+
+    #[test]
+    fn profile_command_substitutes_placeholders() {
+        // Given
+        let profile = AgentProfileView {
+            name: "sonnet".into(),
+            command: "claude --model sonnet --session-id {session_id} \"$(cat '{prompt_file}')\""
+                .into(),
+        };
+
+        // When
+        let command = command_for(&profile, "s-1", Path::new("/tmp/p.md"));
+
+        // Then
+        assert_eq!(
+            command,
+            "claude --model sonnet --session-id s-1 \"$(cat '/tmp/p.md')\""
+        );
     }
 }
