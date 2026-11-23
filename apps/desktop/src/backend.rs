@@ -167,6 +167,33 @@ fn set_status(status: Status) {
     *status_cell().lock().unwrap() = status;
 }
 
+/// The `fubbik.toml` that defines agent profiles: `FUBBIK_CONFIG`, else
+/// `fubbik.toml` in the data directory when it exists.
+fn agent_profiles_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("FUBBIK_CONFIG") {
+        return Some(PathBuf::from(path));
+    }
+    let path = data_dir().join("fubbik.toml");
+    path.exists().then_some(path)
+}
+
+/// The `[agents.*]` profiles in `path` plus the built-in `claude`. A missing
+/// path gives just the built-in; an unreadable or invalid file does too, with
+/// the reason, so the server still starts.
+fn agent_profiles_from(path: Option<&Path>) -> (fubbik_config::AgentProfiles, Option<String>) {
+    let builtin = || fubbik_config::AgentProfiles::default().with_builtin_default();
+    let Some(path) = path else {
+        return (builtin(), None);
+    };
+    let parsed = std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| fubbik_config::Config::from_toml_str(&text).map_err(|e| e.to_string()));
+    match parsed {
+        Ok(config) => (config.agents.with_builtin_default(), None),
+        Err(e) => (builtin(), Some(format!("{}: {e}", path.display()))),
+    }
+}
+
 /// `~/Library/Application Support/fubbik`, or `FUBBIK_DESKTOP_DATA`.
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("FUBBIK_DESKTOP_DATA") {
@@ -680,7 +707,13 @@ fn run_backend(
                 better_auth_secret: secret.clone(),
                 implicit_dev_session: true,
                 features: fubbik_config::Features::default(),
-                agent_profiles: fubbik_config::AgentProfiles::default().with_builtin_default(),
+                agent_profiles: {
+                    let (profiles, error) = agent_profiles_from(agent_profiles_path().as_deref());
+                    if let Some(error) = error {
+                        tracing::warn!("fubbik.toml agent profiles ignored: {error}");
+                    }
+                    profiles
+                },
                 ai: fubbik_ai::OllamaClient::from_env(),
                 cors_origins: fubbik_api::server::parse_cors_origins(&format!(
                     "http://localhost:3001,http://{}",
@@ -1079,6 +1112,42 @@ async fn seed_core(url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn profiles_file(name: &str, text: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("fubbik-profiles-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fubbik.toml");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn no_fubbik_toml_gives_the_builtin_claude_profile() {
+        let (profiles, error) = agent_profiles_from(None);
+        assert_eq!(profiles.names(), vec!["claude"]);
+        assert!(error.is_none());
+    }
+
+    #[test]
+    fn fubbik_toml_profiles_replace_the_builtin() {
+        let path = profiles_file(
+            "ok",
+            "[agents.echo]\ncommand = \"sleep 600 # {prompt_file} {session_id}\"\n",
+        );
+        let (profiles, error) = agent_profiles_from(Some(&path));
+        assert!(error.is_none(), "{error:?}");
+        assert!(profiles.get("echo").is_some());
+        assert!(profiles.get("claude").is_none());
+    }
+
+    #[test]
+    fn an_invalid_fubbik_toml_falls_back_with_the_error() {
+        let path = profiles_file("bad", "[agents.echo\n");
+        let (profiles, error) = agent_profiles_from(Some(&path));
+        assert_eq!(profiles.names(), vec!["claude"]);
+        assert!(error.unwrap().contains("fubbik.toml"));
+    }
 
     #[test]
     fn the_url_reaches_the_socket_with_spaces_encoded() {

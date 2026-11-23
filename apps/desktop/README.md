@@ -21,6 +21,10 @@ Starting the app is all fubbik needs. Docker, `fubbik serve` and `just dev` aren
   Claude Code reach it as usual while the app is open, and the web UI is served there too (from `apps/web/dist`, bundled by
   `just desktop-install`). The app runs the same `fubbik_api::server::serve` as `fubbik serve`, with every feature on and the
   local dev session.
+- **Agent profiles** (`[agents.<name>]`, which `assign_task` and `start_task_session` choose from) come from a `fubbik.toml`:
+  the file `FUBBIK_CONFIG` names, else `fubbik.toml` in the data directory (`~/Library/Application Support/fubbik/fubbik.toml`).
+  Only `[agents.*]` is read; every feature stays on. With no file, or an invalid one (the reason goes to `backend.log`), the
+  only profile is the built-in `claude`. Defining any profile replaces it. Changes apply when the app starts.
 - **The CLI and MCP find it through `~/.config/fubbik/server.json`** (`$XDG_CONFIG_HOME/fubbik`), which holds the URL and the
   server's pid. It is written while the server runs, and ignored once that pid is gone. An explicit `--url`, `FUBBIK_URL` or
   `serverUrl` still wins. When nothing answers, the error asks whether the desktop app or `fubbik serve` is running.
