@@ -215,6 +215,7 @@ impl Workspace {
 
     pub(super) fn apply(&mut self, results: Vec<PollResult>, cx: &mut Context<Self>) {
         let mut alerts = Vec::new();
+        let mut ended = Vec::new();
         let knowledge_arrived = results.iter().any(|r| r.knowledge.is_some());
         for mut result in results {
             let Some(index) = self.repos.iter().position(|r| r.entry.path == result.path) else {
@@ -222,6 +223,9 @@ impl Workspace {
             };
             detect_quiet(&mut self.quiet, &mut result.snapshot.sessions);
             let repo = &mut self.repos[index];
+            if let (Some(prev), Some(Ok(knowledge))) = (&repo.snapshot, &repo.knowledge) {
+                ended.extend(ended_runs(prev, &result.snapshot, knowledge));
+            }
             if let Some(prev) = &repo.snapshot {
                 alerts.extend(notify_changes(
                     index,
@@ -241,6 +245,17 @@ impl Workspace {
         }
         if let Some(alert) = alerts.pop() {
             self.show_alert(alert);
+        }
+        if !ended.is_empty() {
+            let client = self.client.clone();
+            // Best effort: a run left active just times out as abandoned.
+            cx.background_executor()
+                .spawn(async move {
+                    for run in ended {
+                        let _ = client.finish_run(&run.plan_id, &run.run_id, run.tokens);
+                    }
+                })
+                .detach();
         }
         if knowledge_arrived {
             self.close_merged_tasks(cx);
@@ -303,6 +318,40 @@ fn detect_quiet(quiet: &mut HashMap<String, Quiet>, sessions: &mut [crate::sessi
             session.state = SessionState::Idle;
         }
     }
+}
+
+/// A desktop-started run whose session just ended while the board still has
+/// it active: to ack `finished` with the session's token count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct EndedRun {
+    pub plan_id: String,
+    pub run_id: String,
+    pub tokens: Option<u64>,
+}
+
+pub(super) fn ended_runs(
+    prev: &RepoSnapshot,
+    next: &RepoSnapshot,
+    knowledge: &Knowledge,
+) -> Vec<EndedRun> {
+    prev.sessions
+        .iter()
+        .filter(|before| before.state.is_live())
+        .filter_map(|before| {
+            let after = next.sessions.iter().find(|s| s.id == before.id);
+            if after.is_some_and(|s| s.state.is_live()) {
+                return None;
+            }
+            let (board, run) = knowledge.run_for_session(&before.id)?;
+            let ours =
+                run.metadata.get("source").and_then(|s| s.as_str()) == Some("fubbik-desktop");
+            (ours && run.status == "active").then(|| EndedRun {
+                plan_id: board.plan_id.clone(),
+                run_id: run.id.clone(),
+                tokens: after.and_then(|s| s.tokens).or(before.tokens),
+            })
+        })
+        .collect()
 }
 
 /// MCP and hook state, and each worktree's CLAUDE.md against the generated one.
@@ -425,6 +474,80 @@ mod tests {
             preview: Some(preview.into()),
             tokens: None,
         }
+    }
+
+    fn claude(id: &str, state: SessionState, tokens: Option<u64>) -> AiSession {
+        AiSession {
+            agent: Agent::ClaudeCode,
+            id: id.into(),
+            state,
+            tokens,
+            ..codex("")
+        }
+    }
+
+    fn knowledge_with(run_status: &str, source: &str) -> Knowledge {
+        Knowledge {
+            boards: vec![crate::fubbik::Board {
+                plan_id: "p1".into(),
+                runs: vec![crate::fubbik::Run {
+                    id: "r1".into(),
+                    external_key: Some("s1".into()),
+                    status: run_status.into(),
+                    metadata: serde_json::json!({ "source": source }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn snapshot(sessions: Vec<AiSession>) -> RepoSnapshot {
+        RepoSnapshot {
+            sessions,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_ended_desktop_session_finishes_its_active_run_with_tokens() {
+        // Given a live session that then ends with a token count
+        let prev = snapshot(vec![claude("s1", SessionState::Busy, Some(10))]);
+        let next = snapshot(vec![claude("s1", SessionState::Ended, Some(500))]);
+        // When
+        let ended = ended_runs(&prev, &next, &knowledge_with("active", "fubbik-desktop"));
+        // Then
+        assert_eq!(
+            ended,
+            [EndedRun {
+                plan_id: "p1".into(),
+                run_id: "r1".into(),
+                tokens: Some(500)
+            }]
+        );
+        // And a vanished session counts too, with the last known tokens
+        let gone = ended_runs(
+            &prev,
+            &snapshot(vec![]),
+            &knowledge_with("active", "fubbik-desktop"),
+        );
+        assert_eq!(gone[0].tokens, Some(10));
+    }
+
+    #[test]
+    fn running_finished_or_foreign_sessions_are_not_acked() {
+        let prev = snapshot(vec![claude("s1", SessionState::Busy, None)]);
+        let live = snapshot(vec![claude("s1", SessionState::Idle, None)]);
+        let ended = snapshot(vec![claude("s1", SessionState::Ended, None)]);
+        // Still live
+        assert!(ended_runs(&prev, &live, &knowledge_with("active", "fubbik-desktop")).is_empty());
+        // The agent already finished it
+        assert!(
+            ended_runs(&prev, &ended, &knowledge_with("finished", "fubbik-desktop")).is_empty()
+        );
+        // Not started by the desktop
+        assert!(ended_runs(&prev, &ended, &knowledge_with("active", "cli")).is_empty());
     }
 
     #[test]

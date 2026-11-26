@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::api::ApiClient;
 
-const NAMES: [&str; 11] = [
+const NAMES: [&str; 12] = [
     "join_board",
     "read_board",
     "claim_task",
@@ -16,6 +16,7 @@ const NAMES: [&str; 11] = [
     "list_agent_profiles",
     "assign_task",
     "review_task",
+    "get_board_stats",
 ];
 
 pub(crate) fn handles(name: &str) -> bool {
@@ -153,6 +154,12 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
                 .await?,
             )
         }
+        "get_board_stats" => {
+            let stats = api
+                .get("/api/board/stats", &[("groupBy", "profile".to_owned())])
+                .await?;
+            Ok(text_result(format_board_stats(&stats)))
+        }
         "list_agent_profiles" => json_result(api.get("/api/agent-profiles", &[]).await?),
         _ => bail!("unknown coordination tool: {name}"),
     }
@@ -204,7 +211,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "ack_board",
             "Persist this run's journal cursor and heartbeat",
             object(
-                json!({"planId":{"type":"string"},"runId":{"type":"string"},"throughSequence":{"type":"integer","minimum":0},"status":{"type":"string","enum":["active","finished","abandoned"]}}),
+                json!({"planId":{"type":"string"},"runId":{"type":"string"},"throughSequence":{"type":"integer","minimum":0},"status":{"type":"string","enum":["active","finished","abandoned"]},"outcome":{"type":"object","description":"Recorded only with status finished or abandoned","properties":{"profile":{"type":"string"},"tokensIn":{"type":"integer"},"tokensOut":{"type":"integer"},"durationSec":{"type":"integer"}}}}),
                 &["planId", "runId", "throughSequence"],
             ),
         ),
@@ -238,11 +245,41 @@ pub(crate) fn definitions() -> Vec<Value> {
             ),
         ),
         tool(
+            "get_board_stats",
+            "Per-agent-profile run stats across plans: runs, finished/abandoned, average tokens, and review verdicts (approved vs changes requested). Use it to choose which profile to assign work to",
+            object(json!({}), &[]),
+        ),
+        tool(
             "list_agent_profiles",
             "List the agent profiles configured in fubbik.toml (name, strengths, cost, max parallel runs) that tasks can be assigned to",
             object(json!({}), &[]),
         ),
     ]
+}
+
+fn format_board_stats(stats: &Value) -> String {
+    let rows = stats.as_array().map(Vec::as_slice).unwrap_or_default();
+    if rows.is_empty() {
+        return "No agent run stats yet.".into();
+    }
+    rows.iter()
+        .map(|row| {
+            let avg = row
+                .get("avgTokens")
+                .and_then(Value::as_f64)
+                .map_or("n/a".to_owned(), |tokens| format!("{tokens:.0}"));
+            format!(
+                "{}: {} runs ({} finished, {} abandoned), avg {avg} tokens, reviews {} approved / {} changes requested",
+                string(row, "profile"),
+                scalar(row, "runs"),
+                scalar(row, "finished"),
+                scalar(row, "abandoned"),
+                scalar(row, "approved"),
+                scalar(row, "changesRequested"),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn format_active_runs(active: &Value) -> String {
@@ -752,6 +789,29 @@ mod tests {
 
         // Then the structured API response is preserved
         assert_eq!(result["structuredContent"]["task"]["status"], "done");
+    }
+
+    #[tokio::test]
+    async fn get_board_stats_formats_a_row_per_profile() {
+        // Given per-profile stats from the API
+        let api = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/api/board/stats"))
+            .and(wiremock::matchers::query_param("groupBy", "profile"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!([
+                {"profile":"sonnet","runs":3,"finished":2,"abandoned":1,"avgTokens":1500.0,"approved":2,"changesRequested":1},
+                {"profile":"opus","runs":1,"finished":1,"abandoned":0,"avgTokens":null,"approved":0,"changesRequested":0}
+            ])))
+            .mount(&api)
+            .await;
+        // When the stats tool is called
+        let result = call(&ApiClient::new(api.uri()), "get_board_stats", &json!({}))
+            .await
+            .unwrap();
+        // Then each profile is a line with its tallies
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("sonnet: 3 runs (2 finished, 1 abandoned), avg 1500 tokens, reviews 2 approved / 1 changes requested"));
+        assert!(text.contains("opus: 1 runs (1 finished, 0 abandoned), avg n/a tokens"));
     }
 
     #[tokio::test]

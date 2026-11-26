@@ -290,6 +290,46 @@
         }
       }
     },
+    "/api/board/stats": {
+      "get": {
+        "tags": [
+          "crate::coordination::routes"
+        ],
+        "operationId": "board_stats",
+        "parameters": [
+          {
+            "name": "groupBy",
+            "in": "query",
+            "description": "Only `profile` is supported (the default).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProfileStats"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/capabilities": {
       "get": {
         "tags": [
@@ -11269,6 +11309,17 @@
           "throughSequence"
         ],
         "properties": {
+          "outcome": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RunOutcome",
+                "description": "Recorded only when `status` is `finished` or `abandoned`."
+              }
+            ]
+          },
           "status": {
             "type": [
               "string",
@@ -19173,6 +19224,49 @@
           "wont"
         ]
       },
+      "ProfileStats": {
+        "type": "object",
+        "required": [
+          "profile",
+          "runs",
+          "finished",
+          "abandoned",
+          "approved",
+          "changesRequested"
+        ],
+        "properties": {
+          "abandoned": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "approved": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "avgTokens": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "changesRequested": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "finished": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ProposalBulkActionBody": {
         "type": "object",
         "description": "Body of `POST /proposals/bulk`. Rust applies the batch in one transaction;\nany invalid or unauthorized item rolls every earlier action back.",
@@ -19972,6 +20066,39 @@
           "approve",
           "changes_requested"
         ]
+      },
+      "RunOutcome": {
+        "type": "object",
+        "description": "How a dispatched run went; stored as `agent_run.metadata.outcome` when the\nrun is acked `finished` or `abandoned`.",
+        "properties": {
+          "durationSec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tokensIn": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tokensOut": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "SavedGraph": {
         "type": "object",

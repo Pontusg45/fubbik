@@ -662,6 +662,7 @@ async fn every_coordination_endpoint_requires_a_session(pool: sqlx::PgPool) {
     let app = TestApp::new(pool);
     let requests = [
         ("GET", "/api/plans/plan/board", None),
+        ("GET", "/api/board/stats", None),
         (
             "POST",
             "/api/plans/plan/board/runs",
@@ -1186,4 +1187,51 @@ async fn flagged_questions_list_as_escalations_until_answered(pool: sqlx::PgPool
     .await;
     let list = json(send(app, &user, "GET", "/api/board/escalations", None).await).await;
     assert!(list.as_array().unwrap().is_empty());
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn ack_outcome_feeds_profile_stats(pool: sqlx::PgPool) {
+    let app = TestApp::new(pool);
+    let user = signup(app.clone(), "stats@example.test").await;
+    let (plan_id, _) = create_plan(app.clone(), &user).await;
+    let worker = send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!("/api/plans/{plan_id}/board/runs"),
+        Some(serde_json::json!({"handle": "w", "capabilities": ["sonnet"]})),
+    )
+    .await;
+    let worker = json(worker).await;
+    let ack = send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!(
+            "/api/plans/{plan_id}/board/runs/{}/ack",
+            worker["id"].as_str().unwrap()
+        ),
+        Some(serde_json::json!({
+            "throughSequence": 0, "status": "finished",
+            "outcome": {"profile": "sonnet", "tokensIn": 10, "tokensOut": 20, "durationSec": 5}
+        })),
+    )
+    .await;
+    assert_eq!(ack.status(), StatusCode::OK);
+    assert_eq!(json(ack).await["metadata"]["outcome"]["tokensOut"], 20);
+    let stats = send(
+        app.clone(),
+        &user,
+        "GET",
+        "/api/board/stats?groupBy=profile",
+        None,
+    )
+    .await;
+    assert_eq!(stats.status(), StatusCode::OK);
+    let stats = json(stats).await;
+    assert_eq!(stats[0]["profile"], "sonnet");
+    assert_eq!(stats[0]["finished"], 1);
+    assert_eq!(stats[0]["avgTokens"], 30.0);
+    let bad = send(app, &user, "GET", "/api/board/stats?groupBy=nope", None).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 }

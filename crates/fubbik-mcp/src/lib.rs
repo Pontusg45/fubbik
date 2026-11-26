@@ -1330,8 +1330,8 @@ mod tests {
         let count = names.len();
         names.sort_unstable();
         names.dedup();
-        // Then all fifty-eight tools are unique and expose object schemas
-        assert_eq!(count, 60);
+        // Then all sixty-one tools are unique and expose object schemas
+        assert_eq!(count, 61);
         assert_eq!(names.len(), count);
         assert!(
             catalog

@@ -152,6 +152,15 @@ pub struct CreateEntryBody {
 pub struct AckRunBody {
     pub through_sequence: i64,
     pub status: Option<String>,
+    /// Recorded only when `status` is `finished` or `abandoned`.
+    pub outcome: Option<fubbik_db::repo::coordination::RunOutcome>,
+}
+
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardStatsQuery {
+    /// Only `profile` is supported (the default).
+    pub group_by: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]

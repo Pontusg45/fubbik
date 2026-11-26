@@ -862,6 +862,26 @@ impl FubbikClient {
         .map(|_| ())
     }
 
+    /// Acks a run `finished` with what its session used. The transcript only
+    /// keeps one combined count, sent as `tokensIn`; the server fills the
+    /// profile in from the run's capabilities.
+    pub fn finish_run(
+        &self,
+        plan_id: &str,
+        run_id: &str,
+        tokens: Option<u64>,
+    ) -> Result<(), String> {
+        let mut outcome = json!({});
+        if let Some(tokens) = tokens {
+            outcome["tokensIn"] = json!(tokens);
+        }
+        self.post(
+            &format!("/api/plans/{plan_id}/board/runs/{run_id}/ack"),
+            json!({ "throughSequence": 0, "status": "finished", "outcome": outcome }),
+        )
+        .map(|_| ())
+    }
+
     pub fn claim_task(&self, plan_id: &str, task_id: &str, run_id: &str) -> Result<(), String> {
         self.post(
             &format!("/api/plans/{plan_id}/board/tasks/{task_id}/claim"),

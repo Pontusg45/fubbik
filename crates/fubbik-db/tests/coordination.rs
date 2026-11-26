@@ -389,11 +389,19 @@ async fn acknowledgements_only_move_forward(pool: sqlx::PgPool) {
     )
     .await
     .unwrap();
-    let advanced = coordination::ack_run(&pool, &user_id, &plan_id, &root.id, entry.sequence, None)
-        .await
-        .unwrap();
+    let advanced = coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &root.id,
+        entry.sequence,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     // When
-    let regressed = coordination::ack_run(&pool, &user_id, &plan_id, &root.id, 0, None)
+    let regressed = coordination::ack_run(&pool, &user_id, &plan_id, &root.id, 0, None, None)
         .await
         .unwrap();
     // Then
@@ -868,9 +876,17 @@ async fn active_runs_list_claims_and_unanswered_questions(pool: sqlx::PgPool) {
     let root = run(&pool, &user_id, &plan_id, "root").await;
     let worker = run(&pool, &user_id, &plan_id, "worker").await;
     let finished = run(&pool, &user_id, &plan_id, "done").await;
-    coordination::ack_run(&pool, &user_id, &plan_id, &finished.id, 0, Some("finished"))
-        .await
-        .unwrap();
+    coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &finished.id,
+        0,
+        Some("finished"),
+        None,
+    )
+    .await
+    .unwrap();
     coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &worker.id, 600)
         .await
         .unwrap();
@@ -1629,9 +1645,17 @@ async fn question_to_abandoned_run_escalates(pool: sqlx::PgPool) {
             .unwrap()
             .is_empty()
     );
-    coordination::ack_run(&pool, &user_id, &plan_id, &worker.id, 0, Some("abandoned"))
-        .await
-        .unwrap();
+    coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        0,
+        Some("abandoned"),
+        None,
+    )
+    .await
+    .unwrap();
     let esc = coordination::list_escalations(&pool, &user_id)
         .await
         .unwrap();
@@ -1768,4 +1792,145 @@ async fn read_board_includes_task_metadata(pool: sqlx::PgPool) {
     // Then the task carries its metadata
     let task = snapshot.tasks.iter().find(|t| t.id == task_id).unwrap();
     assert_eq!(task.metadata.0["lastWorkerRunId"], worker.id.as_str());
+}
+
+fn outcome(profile: &str, tin: i64, tout: i64) -> coordination::RunOutcome {
+    coordination::RunOutcome {
+        profile: Some(profile.into()),
+        tokens_in: Some(tin),
+        tokens_out: Some(tout),
+        duration_sec: Some(30),
+    }
+}
+
+#[sqlx::test]
+async fn ack_stores_outcome_on_finish(pool: sqlx::PgPool) {
+    // Given an active run
+    let (user_id, plan_id, _task) = board(&pool, "outcome-finish").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    // When it is acked finished with an outcome
+    let acked = coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        0,
+        Some("finished"),
+        Some(&outcome("sonnet", 100, 50)),
+    )
+    .await
+    .unwrap();
+    // Then the outcome is stored in the run metadata
+    assert_eq!(acked.metadata.0["outcome"]["profile"], "sonnet");
+    assert_eq!(acked.metadata.0["outcome"]["tokensIn"], 100);
+    assert_eq!(acked.metadata.0["outcome"]["tokensOut"], 50);
+    assert_eq!(acked.metadata.0["outcome"]["durationSec"], 30);
+}
+
+#[sqlx::test]
+async fn outcome_ignored_while_active(pool: sqlx::PgPool) {
+    // Given an active run
+    let (user_id, plan_id, _task) = board(&pool, "outcome-active").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    // When it is acked with an outcome but no terminal status
+    let none = coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        0,
+        None,
+        Some(&outcome("sonnet", 1, 1)),
+    )
+    .await
+    .unwrap();
+    let active = coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        0,
+        Some("active"),
+        Some(&outcome("sonnet", 1, 1)),
+    )
+    .await
+    .unwrap();
+    // Then nothing is stored
+    assert!(none.metadata.0.get("outcome").is_none());
+    assert!(active.metadata.0.get("outcome").is_none());
+}
+
+#[sqlx::test]
+async fn stats_group_runs_and_verdicts_by_profile(pool: sqlx::PgPool) {
+    // Given two sonnet runs (one finished with tokens, one abandoned), an opus run, and reviews
+    let (user_id, plan_id, task_id) = board(&pool, "stats").await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    let s1 = run_with_caps(&pool, &user_id, &plan_id, "s1", &["sonnet"]).await;
+    let s2 = run_with_caps(&pool, &user_id, &plan_id, "s2", &["sonnet"]).await;
+    let o1 = run_with_caps(&pool, &user_id, &plan_id, "o1", &["opus"]).await;
+    coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &s1.id,
+        0,
+        Some("finished"),
+        Some(&outcome("sonnet", 100, 50)),
+    )
+    .await
+    .unwrap();
+    coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &s2.id,
+        0,
+        Some("abandoned"),
+        None,
+    )
+    .await
+    .unwrap();
+    coordination::ack_run(&pool, &user_id, &plan_id, &o1.id, 0, Some("finished"), None)
+        .await
+        .unwrap();
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &s1).await;
+    coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::ChangesRequested,
+        None,
+        "r1",
+    )
+    .await
+    .unwrap();
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &s1).await;
+    coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::Approve,
+        None,
+        "r2",
+    )
+    .await
+    .unwrap();
+    // When stats are grouped by profile
+    let stats = coordination::profile_stats(&pool, &user_id).await.unwrap();
+    // Then runs, outcomes, tokens and verdicts are tallied per profile
+    let sonnet = stats.iter().find(|s| s.profile == "sonnet").unwrap();
+    assert_eq!(sonnet.runs, 2);
+    assert_eq!(sonnet.finished, 1);
+    assert_eq!(sonnet.abandoned, 1);
+    assert_eq!(sonnet.avg_tokens, Some(150.0));
+    assert_eq!(sonnet.approved, 1);
+    assert_eq!(sonnet.changes_requested, 1);
+    let opus = stats.iter().find(|s| s.profile == "opus").unwrap();
+    assert_eq!((opus.runs, opus.finished, opus.abandoned), (1, 1, 0));
+    assert_eq!(opus.avg_tokens, None);
+    assert_eq!((opus.approved, opus.changes_requested), (0, 0));
 }

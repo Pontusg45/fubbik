@@ -1,5 +1,5 @@
 use fubbik_core::error::AppResult;
-use fubbik_db::repo::coordination::{self, Escalation};
+use fubbik_db::repo::coordination::{self, Escalation, ProfileStats};
 use sqlx::PgPool;
 
 use super::dto::{
@@ -247,8 +247,22 @@ pub async fn ack(
         run_id,
         body.through_sequence,
         body.status.as_deref(),
+        body.outcome.as_ref(),
     )
     .await
+}
+
+pub async fn stats(
+    pool: &PgPool,
+    user_id: &str,
+    group_by: Option<&str>,
+) -> AppResult<Vec<ProfileStats>> {
+    match group_by {
+        None | Some("profile") => coordination::profile_stats(pool, user_id).await,
+        Some(other) => Err(fubbik_core::error::AppError::Validation(format!(
+            "Unsupported groupBy: {other} (only \"profile\")"
+        ))),
+    }
 }
 
 pub async fn claim_next(

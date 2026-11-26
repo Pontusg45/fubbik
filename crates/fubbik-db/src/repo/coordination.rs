@@ -562,6 +562,17 @@ pub async fn max_sequence(pool: &PgPool, user_id: &str, plan_id: &str) -> AppRes
     .await?)
 }
 
+/// How a dispatched run went; stored as `agent_run.metadata.outcome` when the
+/// run is acked `finished` or `abandoned`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOutcome {
+    pub profile: Option<String>,
+    pub tokens_in: Option<i64>,
+    pub tokens_out: Option<i64>,
+    pub duration_sec: Option<i64>,
+}
+
 pub async fn ack_run(
     pool: &PgPool,
     user_id: &str,
@@ -569,6 +580,7 @@ pub async fn ack_run(
     run_id: &str,
     through_sequence: i64,
     status: Option<&str>,
+    outcome: Option<&RunOutcome>,
 ) -> AppResult<AgentRun> {
     if through_sequence < 0 || through_sequence > max_sequence(pool, user_id, plan_id).await? {
         return Err(AppError::Validation(
@@ -583,17 +595,72 @@ pub async fn ack_run(
         )));
     }
     let sql = format!(
-        "UPDATE agent_run r SET last_ack_sequence = GREATEST(r.last_ack_sequence, $4), status = COALESCE($5, r.status), last_heartbeat_at = now(), updated_at = now() FROM plan p WHERE r.id = $1 AND r.plan_id = $2 AND p.id = r.plan_id AND p.user_id = $3 RETURNING {RUN_COLUMNS_QUALIFIED}"
+        "UPDATE agent_run r SET last_ack_sequence = GREATEST(r.last_ack_sequence, $4), status = COALESCE($5, r.status), last_heartbeat_at = now(), updated_at = now(), metadata = CASE WHEN $5 IN ('finished', 'abandoned') AND $6::jsonb IS NOT NULL THEN jsonb_set(r.metadata, '{{outcome}}', $6::jsonb) ELSE r.metadata END FROM plan p WHERE r.id = $1 AND r.plan_id = $2 AND p.id = r.plan_id AND p.user_id = $3 RETURNING {RUN_COLUMNS_QUALIFIED}"
     );
+    let outcome = outcome.map(|o| Json(serde_json::json!(o)));
     sqlx::query_as::<_, AgentRun>(&sql)
         .bind(run_id)
         .bind(plan_id)
         .bind(user_id)
         .bind(through_sequence)
         .bind(status)
+        .bind(outcome)
         .fetch_optional(pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Agent run".into()))
+}
+
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileStats {
+    pub profile: String,
+    pub runs: i64,
+    pub finished: i64,
+    pub abandoned: i64,
+    pub avg_tokens: Option<f64>,
+    pub approved: i64,
+    pub changes_requested: i64,
+}
+
+/// Per-profile run counts, mean tokens (in + out, over runs that reported
+/// them) and review verdicts across the user's plans. A run's profile is its
+/// recorded outcome profile, else its first capability.
+pub async fn profile_stats(pool: &PgPool, user_id: &str) -> AppResult<Vec<ProfileStats>> {
+    Ok(sqlx::query_as::<_, ProfileStats>(
+        r#"WITH run_stats AS (
+               SELECT COALESCE(r.metadata->'outcome'->>'profile', r.capabilities->>0) AS profile,
+                      count(*) AS runs,
+                      count(*) FILTER (WHERE r.status = 'finished') AS finished,
+                      count(*) FILTER (WHERE r.status = 'abandoned') AS abandoned,
+                      (avg(COALESCE((r.metadata->'outcome'->>'tokensIn')::bigint, 0)
+                          + COALESCE((r.metadata->'outcome'->>'tokensOut')::bigint, 0))
+                          FILTER (WHERE r.metadata->'outcome' ? 'tokensIn' OR r.metadata->'outcome' ? 'tokensOut'))::float8 AS avg_tokens
+               FROM agent_run r JOIN plan p ON p.id = r.plan_id
+               WHERE p.user_id = $1
+               GROUP BY 1
+           ), verdicts AS (
+               SELECT e.metadata->>'profile' AS profile,
+                      count(*) FILTER (WHERE e.metadata->>'verdict' = 'approved') AS approved,
+                      count(*) FILTER (WHERE e.metadata->>'verdict' = 'changes_requested') AS changes_requested
+               FROM coordination_entry e JOIN plan p ON p.id = e.plan_id
+               WHERE p.user_id = $1 AND e.kind = 'decision'
+                 AND e.metadata->>'operation' = 'task_review'
+               GROUP BY 1
+           )
+           SELECT COALESCE(rs.profile, v.profile) AS profile,
+                  COALESCE(rs.runs, 0) AS runs,
+                  COALESCE(rs.finished, 0) AS finished,
+                  COALESCE(rs.abandoned, 0) AS abandoned,
+                  rs.avg_tokens,
+                  COALESCE(v.approved, 0) AS approved,
+                  COALESCE(v.changes_requested, 0) AS changes_requested
+           FROM run_stats rs FULL OUTER JOIN verdicts v ON v.profile = rs.profile
+           WHERE COALESCE(rs.profile, v.profile) IS NOT NULL
+           ORDER BY 1"#,
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?)
 }
 
 pub async fn list_claims(pool: &PgPool, user_id: &str, plan_id: &str) -> AppResult<Vec<TaskClaim>> {

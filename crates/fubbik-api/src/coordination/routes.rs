@@ -1,12 +1,12 @@
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry, Escalation};
+use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry, Escalation, ProfileStats};
 
 use super::dto::{
     AckRunBody, ActiveBoardQuery, ActiveRunsResponse, AssignTaskBody, BoardQuery, BoardSnapshot,
-    ClaimBody, ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody, JoinRunBody,
-    ReviewTaskBody, TransitionTaskBody, TransitionTaskResponse,
+    BoardStatsQuery, ClaimBody, ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody,
+    JoinRunBody, ReviewTaskBody, TransitionTaskBody, TransitionTaskResponse,
 };
 use super::service;
 use crate::AppState;
@@ -160,11 +160,24 @@ pub async fn escalations(
     Ok(Json(service::escalations(&state.pool, &user.id).await?))
 }
 
+#[utoipa::path(get, path = "/api/board/stats", params(BoardStatsQuery),
+    responses((status = 200, body = Vec<ProfileStats>), (status = 400)))]
+pub async fn board_stats(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(query): Query<BoardStatsQuery>,
+) -> ApiResult<Json<Vec<ProfileStats>>> {
+    Ok(Json(
+        service::stats(&state.pool, &user.id, query.group_by.as_deref()).await?,
+    ))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/plans/{planId}/board", get(read_board))
         .route("/api/board/active", get(active_runs))
         .route("/api/board/escalations", get(escalations))
+        .route("/api/board/stats", get(board_stats))
         .route("/api/plans/{planId}/board/claim-next", post(claim_next))
         .route("/api/plans/{planId}/board/runs", post(join_board))
         .route(

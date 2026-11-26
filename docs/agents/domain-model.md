@@ -72,7 +72,7 @@ Plans are also durable coordination boards for root agents and sub-agents:
 - `plan_task_claim` stores exclusive expiring leases over existing `plan_task` rows
 - `coordination_entry` is an append-only journal for notes, questions, progress, decisions, handoffs, and artifacts
 - Rust module: `crates/fubbik-api/src/coordination/` with persistence in `crates/fubbik-db/src/repo/coordination.rs`
-- MCP tools: `join_board`, `read_board`, `claim_task`, `claim_next_task`, `update_board_task`, `write_board_entry`, `ack_board`, `list_active_runs`
+- MCP tools: `join_board`, `read_board`, `claim_task`, `claim_next_task`, `update_board_task`, `write_board_entry`, `ack_board` (optional `outcome` on finish), `list_active_runs`, `get_board_stats`
 - `claim_task` refuses done/skipped tasks and tasks with unfinished dependencies (409); `claim_next_task` (`POST /api/plans/{id}/board/claim-next`) claims the lowest-order ready task with `FOR UPDATE SKIP LOCKED`; an optional `spaceId` only considers tasks for that space or with no space (`BoardTask` carries `spaceId`)
 - Board mutations `pg_notify('board_events', plan_id)`; `read_board` with `waitSeconds` (max 50) long-polls on a per-process shared `PgListener` (`repo/board_events.rs`). The board still does not wake agent processes: agents block in `read_board` or re-read
 - A background reaper (`coordination/reaper.rs`, only when `coordination` is on) marks `active` runs with no heartbeat for 30 min and no live claim as `abandoned` and writes a `system` entry; claim/renew/entries/transitions/ack/`join_run` refresh `last_heartbeat_at`, and `join_run` on the same `externalKey` revives an abandoned run

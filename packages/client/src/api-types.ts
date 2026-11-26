@@ -139,6 +139,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/board/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/capabilities": {
         parameters: {
             query?: never;
@@ -3733,6 +3749,7 @@ export interface components {
             text: string;
         };
         AckRunBody: {
+            outcome?: null | components["schemas"]["RunOutcome"];
             status?: string | null;
             /** Format: int64 */
             throughSequence: number;
@@ -6789,6 +6806,21 @@ export interface components {
          * @enum {string}
          */
         Priority: "must" | "should" | "could" | "wont";
+        ProfileStats: {
+            /** Format: int64 */
+            abandoned: number;
+            /** Format: int64 */
+            approved: number;
+            /** Format: double */
+            avgTokens?: number | null;
+            /** Format: int64 */
+            changesRequested: number;
+            /** Format: int64 */
+            finished: number;
+            profile: string;
+            /** Format: int64 */
+            runs: number;
+        };
         /**
          * @description Body of `POST /proposals/bulk`. Rust applies the batch in one transaction;
          *     any invalid or unauthorized item rolls every earlier action back.
@@ -7160,6 +7192,19 @@ export interface components {
         };
         /** @enum {string} */
         ReviewVerdict: "approve" | "changes_requested";
+        /**
+         * @description How a dispatched run went; stored as `agent_run.metadata.outcome` when the
+         *     run is acked `finished` or `abandoned`.
+         */
+        RunOutcome: {
+            /** Format: int64 */
+            durationSec?: number | null;
+            profile?: string | null;
+            /** Format: int64 */
+            tokensIn?: number | null;
+            /** Format: int64 */
+            tokensOut?: number | null;
+        };
         /**
          * @description `camelCase` serialisation matches every other wire type in this crate —
          *     see the note on `chunk::Chunk` for why that's mandatory, not cosmetic.
@@ -8681,6 +8726,34 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Escalation"][];
                 };
+            };
+        };
+    };
+    board_stats: {
+        parameters: {
+            query?: {
+                /** @description Only `profile` is supported (the default). */
+                groupBy?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileStats"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
