@@ -74,6 +74,9 @@ Reference for CLAUDE.md. Read when adding or changing HTTP routes or web routes.
   `DELETE /api/plans/:id/analyze/:itemId` / `POST /api/plans/:id/analyze/reorder`
 - `POST /api/plans/:id/tasks` / `PATCH /api/plans/:id/tasks/:taskId` / `DELETE /api/plans/:id/tasks/:taskId` /
   `POST /api/plans/:id/tasks/reorder`
+- Task fields `agentProfile`, `paths` (and read-only `assignedRunId`) on task create/update; status `review`; plan `metadata.reviewGate`
+- Coordination (needs `coordination`): `POST /api/plans/:id/board/tasks/:taskId/assign` and `.../review` (verdict), `GET /api/board/escalations`,
+  `GET /api/board/stats?groupBy=profile`, `GET /api/agent-profiles`
 - `POST /api/plans/:id/tasks/:taskId/chunks` / `DELETE /api/plans/:id/tasks/:taskId/chunks/:linkId`
 
 ### Requirements

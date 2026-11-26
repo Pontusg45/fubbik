@@ -21,6 +21,20 @@ ai = true
 - Unknown keys and unknown sections are errors, as is enabling `matrices` without `requirements` or `coordination` without `plans`
 - A disabled group's routes are not mounted, and its background jobs do not start (for example, behavior-graph sync with `matrices` off).
   The database schema is always complete; migrations never depend on the switches
+- `[agents.<name>]` tables (also in `fubbik.toml`) define agent profiles for `coordination`; they are not switches. `GET /api/agent-profiles`
+  is mounted with `coordination`. Example:
+
+  ```toml
+  [agents.claude]
+  command = "claude --session-id {session_id} \"$(cat '{prompt_file}')\""
+  strengths = ["implement", "review"]
+  cost = 3
+  max_parallel = 3
+  ```
+
+- With `coordination` on, these are also served: `POST /api/plans/{planId}/board/tasks/{taskId}/assign`, `GET /api/board/escalations`,
+  `GET /api/board/stats`, and the MCP tools `assign_task`, `review_task`, `get_board_stats`, `list_agent_profiles`. With it off they
+  are absent; desktop `start_task_session` refuses ("the coordination feature is off on this fubbik server")
 - Core (chunks, connections, spaces, tags, search, context, graph, ...) has no switch
 - `ai = false` unmounts only the `/api/ai` routes. Enrich, semantic search, check-similar and vocabulary suggest stay on; they already
   degrade without Ollama

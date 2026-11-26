@@ -1,6 +1,6 @@
 ---
 name: fubbik-board
-description: Use when several agents coordinate on one fubbik Plan through its board (join_board, claim_next_task, read_board, update_board_task, write_board_entry, ack_board) - root agents delegating tasks and worker agents claiming and finishing them.
+description: Use when several agents coordinate on one fubbik Plan through its board (join_board, claim_next_task, read_board, update_board_task, write_board_entry, ack_board) - root agents delegating tasks, an orchestrator assigning and reviewing, and worker agents claiming and finishing them.
 ---
 
 # Fubbik Board Protocol
@@ -20,7 +20,11 @@ Requires the `coordination` (and `plans`) switch in `fubbik.toml`; otherwise the
 | `claim_task` | `claim`, `renew` or `release` one specific task |
 | `update_board_task` | Change a task's status; requires a live claim and a `clientMutationId` |
 | `write_board_entry` | Append a note, question, answer, progress, decision, handoff or artifact |
-| `ack_board` | Save your cursor and heartbeat; `status=finished` when done |
+| `ack_board` | Save your cursor and heartbeat; `status=finished` when done (optional `outcome` on finish) |
+| `assign_task` | Orchestrator: assign a task to an `agentProfile` and/or a specific run |
+| `review_task` | Close a task in `review` with `approve` or `changes_requested` |
+| `list_agent_profiles` | Profiles from `fubbik.toml` (strengths, cost, max parallel) |
+| `get_board_stats` | Per-profile run counts, average tokens, review verdicts |
 
 ## Rules for every agent
 
@@ -65,16 +69,64 @@ ack_board(planId, runId, throughSequence=cursor, status=finished)
 - Lease range is 60-3600 s. If you will not finish, `claim_task action=release` (and say why in an entry) rather than let it expire.
 - A lost or expired claim cannot be renewed or transitioned: claim again or pick another task.
 - Blocked? `update_board_task status=blocked` with a note, then ask (below) and move on to `claim_next_task`.
+- **Assigned work.** A task with `assignedRunId` can only be claimed by that run (409 `task is assigned to run X`); one with
+  `agentProfile` only by runs whose `capabilities` include that profile (409 `task needs agent profile P`). Join with your profile
+  name in `capabilities`. `claim_next_task` returns tasks assigned to you first.
+- **`paths`.** A task may list the files it touches. `claim_next_task` skips a task whose `paths` overlap a task that is claimed or
+  in `review`; it becomes claimable when that one is done. Stay inside your task's `paths`.
+- **Review.** On a plan with `metadata.reviewGate`, a worker cannot set `done`: use `update_board_task status=review` (this releases
+  your claim) and stop. A reviewer then approves it, or returns it as `pending` assigned to you with a `task_review` decision entry
+  holding the feedback. Read it and fix exactly that.
 
 ## Root agent loop
 
 1. `join_board` once; note your `runId` and pass it to workers as their `parentRunId`.
 2. Inspect with `read_board` (tasks, dependencies via `dependsOn`, claims, runs). Use `list_active_runs` to see other plans' agents.
 3. Delegate by telling each worker the `planId`, to join with `parentRunId=<your runId>`, and to follow this skill. Workers pick tasks
-   themselves; do not pre-assign unless a task needs a specific agent (then write a `note` addressed with `recipientRunId`).
+   themselves; do not pre-assign unless a task needs a specific agent (then `assign_task`, or a `note` with `recipientRunId`).
 4. Wait for progress without polling: `read_board(runId, afterSequence=cursor, waitSeconds=45)` in a loop. It returns on any new entry,
    claim change or task transition, or after the timeout with the current snapshot. Answer `question` entries addressed to you.
 5. Finish when all tasks are done/skipped, then `ack_board status=finished`.
+
+## Main agent (orchestrator)
+
+For a larger plan, one agent decomposes the work, dispatches worker sessions and reviews their results. Workers follow the worker
+loop above; the orchestrator never implements tasks itself.
+
+1. **Join as orchestrator:** `join_board(..., capabilities: ["orchestrate"])`. That capability also lets you review any task (including
+   ones you assigned); the `review` capability allows reviewing without full orchestration.
+2. **Decompose** into tasks with `add_plan_task`: acceptance criteria, `dependsOn`, `spaceId` (the repo it touches) and `paths` (files
+   or directories it will touch; tasks with overlapping `paths` are never worked on at the same time). Keep tasks small enough for
+   one session.
+3. **Choose profiles.** `list_agent_profiles` shows what is configured (`strengths`, `cost` 1-5, `maxParallel`); `get_board_stats`
+   shows which profile finishes and passes review. Then `assign_task(planId, taskId, agentProfile=...)`:
+
+   | Task | Profile |
+   | --- | --- |
+   | S, mechanical (rename, docs, small fix) | cheapest profile with `implement` |
+   | M | default profile |
+   | L, risky or design-heavy | strongest profile, or `human` |
+
+   The reserved `human` profile is not launched: the task waits for the person. The reviewer's profile should differ from the
+   implementer's.
+4. **Turn on the review gate** for multi-task plans: set `metadata.reviewGate = true` on the plan (`update_plan` with a `metadata` object; the tool passes it through to `PATCH /api/plans/{id}` although its schema does not list it). Workers then end
+   at `review`, not `done`.
+5. **Dispatch** with the desktop MCP tool `start_task_session` (`repo`, `planId`, `taskId`, your `parentRunId`, optional `profile` and `newWorktree`), up to each profile's
+   `maxParallel`. It needs the desktop setting "Allow agents to start sessions" and refuses on low free memory (under 2 GiB). Work in
+   batches of 3-4 tasks, then review them. `stop_task_session` kills a session, marks its run abandoned and releases the claim.
+6. **Loop** on `read_board(format="rollup", waitSeconds=45)`: one line per task (status, assignee, heartbeat, lease) plus open
+   questions, ready and unassigned tasks, and abandoned assignees.
+7. **Review** each task in `review`: read the diff and the worker's note, then `review_task(verdict=approve)` (marks it `done`,
+   unblocks dependents) or `changes_requested` with a `note` holding the feedback (back to `pending`, assigned to the same worker). At most one
+   changes-requested round per task; after that, take the task over yourself or assign it to `human`. A run cannot review its own
+   work unless it has `orchestrate`.
+8. **Answer questions** addressed to you with `kind=answer`. For product or design decisions that are not yours, write the
+   `question` entry with `metadata.escalate = true`: it appears under "needs you" on the desktop Today list, and the user's answer arrives
+   as an `answer` entry. Unanswered directed questions escalate by themselves after 15 minutes, or at once if the recipient is
+   abandoned.
+9. **Reassign** tasks whose assignee run is `abandoned` (the rollup lists them): `assign_task` with a new profile or run, or
+   `assigneeRunId=null`.
+10. **Finish** when every task is done/skipped: `ack_board status=finished` (optionally with `outcome`).
 
 ## Messages
 

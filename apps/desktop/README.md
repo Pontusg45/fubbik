@@ -147,6 +147,11 @@ Other agents can read what the app shows, and start and stop its processes and s
   - `start_process` and `run_script`: `where` is `tmux` (the default, attachable from any terminal), `background` or
     `terminal`. The result names the tmux session and the attach command.
   - `stop_process` and `restart_process`: only for what the app started; anything started elsewhere is left alone.
+  - `start_task_session` and `stop_task_session` (`src/mcp/sessions.rs`): an orchestrator agent starts a worker on a plan task (new
+    worktree by default, board run as a child of `parentRunId`, claim, detached tmux session `agent-<profile>-<id>`) and stops it
+    (kills the session, marks the run abandoned, releases the claim). Starting needs Settings → App → "Allow agents to start
+    sessions" (off by default) and the `coordination` feature, and is refused at the profile's `max_parallel` or under 2 GiB free
+    memory; stopping is not gated. `get_today` also returns `escalations` (questions waiting for you).
   - For an agent that keeps track of every project (`src/mcp_more.rs`, read-only):
     - `get_changes_since(cursor?, repo?)`: the change feed (`src/mcp_events.rs`) — commits and branch switches, processes
       up or down, agents started / waiting / ended, worktrees added or removed, PRs opened / merged / needing you, bells,

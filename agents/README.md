@@ -16,7 +16,7 @@ Agent material for this repo: skills, slash commands and MCP config.
 ## Skills in `agents/skills/`
 
 - `build-knowledge-system`: build a full knowledge base from a codebase.
-- `fubbik-board`: the Plan board protocol for root and worker agents (join, `claim_next_task`, `waitSeconds` long-poll, handoffs, `ack_board`). The general `fubbik` skill is installed globally, not in this repo; point it at `fubbik-board` for multi-agent work.
+- `fubbik-board`: the Plan board protocol for root and worker agents (join, `claim_next_task`, `waitSeconds` long-poll, handoffs, `ack_board`) and the orchestrator playbook (profiles, `assign_task`, review gate, `start_task_session`, rollup). The general `fubbik` skill is installed globally, not in this repo; point it at `fubbik-board` for multi-agent work.
 
 ## Adding a skill
 
