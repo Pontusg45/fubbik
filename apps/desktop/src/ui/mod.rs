@@ -610,6 +610,8 @@ pub struct Workspace {
     log_follow: bool,
     /// Processes the user stopped, so their exit is not reported as a crash.
     user_stopped: HashSet<String>,
+    /// Sessions missing from the last poll (see `polling::ended_runs`).
+    suspected_ended: HashMap<String, Option<u64>>,
     /// Newest last; info fades after `TOAST_FOR`, errors stay until closed.
     toasts: Vec<Toast>,
     /// How each process or script last ended, for "exited 1 · 2m ago".
@@ -762,6 +764,7 @@ impl Workspace {
             home_tabs_scroll: ScrollHandle::new(),
             log_follow: true,
             user_stopped: HashSet::new(),
+            suspected_ended: HashMap::new(),
             toasts: Vec::new(),
             ports_all: false,
             today_filter: None,

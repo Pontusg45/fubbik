@@ -42,20 +42,14 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
             push_string(&mut query, arguments, "runId", "runId");
             let rollup = arguments.get("format").and_then(Value::as_str) == Some("rollup");
             if rollup {
-                // The rollup counts open questions, so it needs the whole journal.
-                query.push(("afterSequence", "0".into()));
-                query.push(("limit", "500".into()));
-            } else {
-                push_number(&mut query, arguments, "afterSequence", "afterSequence");
-                push_number(&mut query, arguments, "limit", "limit");
+                return Ok(text_result(read_rollup(api, plan_id, arguments).await?));
             }
+            push_number(&mut query, arguments, "afterSequence", "afterSequence");
+            push_number(&mut query, arguments, "limit", "limit");
             push_number(&mut query, arguments, "waitSeconds", "waitSeconds");
             let board = api
                 .get(&format!("/api/plans/{plan_id}/board"), &query)
                 .await?;
-            if rollup {
-                return Ok(text_result(format_rollup(&board)));
-            }
             Ok(text_result(format_board(
                 &board,
                 arguments.get("runId").and_then(Value::as_str),
@@ -179,7 +173,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "read_board",
             "Read persistent tasks, claims, agents, and journal changes",
             object(
-                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."},"format":{"type":"string","enum":["full","rollup"],"description":"rollup: one line per task (status, profile, assignee and heartbeat age, lease left, branch, open questions) plus ready/in-review/abandoned lists, for an orchestrator. Ignores afterSequence and limit. Default full."}}),
+                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."},"format":{"type":"string","enum":["full","rollup"],"description":"rollup: one line per task (status, profile, assignee and heartbeat age, lease left, branch, open questions) plus ready/in-review/abandoned lists, for an orchestrator. Always reads the whole journal; afterSequence only sets what waitSeconds blocks on (pass the returned `cursor:` line). Ignores limit. Default full."}}),
                 &["planId"],
             ),
         ),
@@ -316,6 +310,58 @@ fn format_active_runs(active: &Value) -> String {
 }
 
 /// One line per task plus footer groups; for an orchestrator tracking a plan.
+const ROLLUP_MAX_PAGES: usize = 20;
+
+/// The rollup counts open questions, so it reads the whole journal (paged).
+/// With `waitSeconds` it first blocks on the caller's `afterSequence` until
+/// something new arrives; the output ends with `cursor: N` to pass back as
+/// `afterSequence` on the next call.
+async fn read_rollup(api: &ApiClient, plan_id: &str, arguments: &Value) -> Result<String> {
+    let mut base = Vec::new();
+    push_string(&mut base, arguments, "runId", "runId");
+    if arguments.get("waitSeconds").and_then(Value::as_i64) > Some(0) {
+        let mut wait = base.clone();
+        push_number(&mut wait, arguments, "afterSequence", "afterSequence");
+        push_number(&mut wait, arguments, "waitSeconds", "waitSeconds");
+        wait.push(("limit", "1".into()));
+        api.get(&format!("/api/plans/{plan_id}/board"), &wait)
+            .await?;
+    }
+    let mut after = 0;
+    let mut board = Value::Null;
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for page in 0..ROLLUP_MAX_PAGES {
+        let mut query = base.clone();
+        query.push(("afterSequence", after.to_string()));
+        query.push(("limit", "500".into()));
+        let mut current = api
+            .get(&format!("/api/plans/{plan_id}/board"), &query)
+            .await?;
+        entries.extend(array(&current, "entries").iter().cloned());
+        let more = current["cursor"]["hasMore"].as_bool() == Some(true);
+        let next = current["cursor"]["nextSequence"].as_i64().unwrap_or(after);
+        current["entries"] = Value::Array(Vec::new());
+        board = current;
+        if !more {
+            break;
+        }
+        if page + 1 == ROLLUP_MAX_PAGES || next <= after {
+            truncated = true;
+            break;
+        }
+        after = next;
+    }
+    let latest = board["cursor"]["nextSequence"].as_i64().unwrap_or(after);
+    board["entries"] = Value::Array(entries);
+    let mut text = format_rollup(&board);
+    if truncated {
+        text.push_str("\n(journal truncated)");
+    }
+    text.push_str(&format!("\ncursor: {latest}"));
+    Ok(text)
+}
+
 fn format_rollup(board: &Value) -> String {
     format_rollup_at(board, chrono::Utc::now())
 }
@@ -764,6 +810,58 @@ mod tests {
         let text = result["content"][0]["text"].as_str().unwrap();
         assert!(text.starts_with("# Migration"));
         assert!(!text.contains("## Tasks"));
+    }
+
+    #[tokio::test]
+    async fn rollup_waits_on_the_callers_cursor_then_pages_the_journal() {
+        // Given a board whose journal spans two pages
+        let api = wiremock::MockServer::start().await;
+        let board = |entries: serde_json::Value, next: i64, more: bool| {
+            wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "plan":{"id":"plan-1","title":"Migration","status":"in_progress"},
+                "tasks":[],"runs":[],"claims":[],"entries":entries,
+                "cursor":{"nextSequence":next,"hasMore":more}
+            }))
+        };
+        use wiremock::matchers::{method, path, query_param};
+        // The blocking read uses the caller's cursor and wait
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/plans/plan-1/board"))
+            .and(query_param("afterSequence", "7"))
+            .and(query_param("waitSeconds", "45"))
+            .respond_with(board(json!([]), 8, false))
+            .expect(1)
+            .mount(&api)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/plans/plan-1/board"))
+            .and(query_param("afterSequence", "0"))
+            .and(query_param("limit", "500"))
+            .respond_with(board(json!([]), 500, true))
+            .expect(1)
+            .mount(&api)
+            .await;
+        wiremock::Mock::given(method("GET"))
+            .and(path("/api/plans/plan-1/board"))
+            .and(query_param("afterSequence", "500"))
+            .respond_with(board(json!([]), 600, false))
+            .expect(1)
+            .mount(&api)
+            .await;
+
+        // When the rollup is read with a wait
+        let result = call(
+            &ApiClient::new(api.uri()),
+            "read_board",
+            &json!({"planId":"plan-1","format":"rollup","afterSequence":7,"waitSeconds":45}),
+        )
+        .await
+        .unwrap();
+
+        // Then every page was read and the latest cursor is reported
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.ends_with("\ncursor: 600"), "{text}");
+        assert!(!text.contains("truncated"));
     }
 
     #[tokio::test]

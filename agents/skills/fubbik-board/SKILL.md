@@ -114,8 +114,10 @@ loop above; the orchestrator never implements tasks itself.
 5. **Dispatch** with the desktop MCP tool `start_task_session` (`repo`, `planId`, `taskId`, your `parentRunId`, optional `profile` and `newWorktree`), up to each profile's
    `maxParallel`. It needs the desktop setting "Allow agents to start sessions" and refuses on low free memory (under 2 GiB). Work in
    batches of 3-4 tasks, then review them. `stop_task_session` kills a session, marks its run abandoned and releases the claim.
-6. **Loop** on `read_board(format="rollup", waitSeconds=45)`: one line per task (status, assignee, heartbeat, lease) plus open
-   questions, ready and unassigned tasks, and abandoned assignees.
+6. **Loop** on `read_board(format="rollup", afterSequence=cursor, waitSeconds=45)`: it blocks until something new happens after
+   `cursor`, then returns one line per task (status, assignee, heartbeat, lease) plus open questions, ready and unassigned tasks,
+   and abandoned assignees. The last line is `cursor: N`; pass N as `afterSequence` next time (start with 0), otherwise the
+   call returns immediately.
 7. **Review** each task in `review`: read the diff and the worker's note, then `review_task(verdict=approve)` (marks it `done`,
    unblocks dependents) or `changes_requested` with a `note` holding the feedback (back to `pending`, assigned to the same worker). At most one
    changes-requested round per task; after that, take the task over yourself or assign it to `human`. A run cannot review its own

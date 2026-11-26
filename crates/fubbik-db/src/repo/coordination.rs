@@ -567,9 +567,13 @@ pub async fn max_sequence(pool: &PgPool, user_id: &str, plan_id: &str) -> AppRes
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunOutcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens_in: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens_out: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_sec: Option<i64>,
 }
 
@@ -595,7 +599,7 @@ pub async fn ack_run(
         )));
     }
     let sql = format!(
-        "UPDATE agent_run r SET last_ack_sequence = GREATEST(r.last_ack_sequence, $4), status = COALESCE($5, r.status), last_heartbeat_at = now(), updated_at = now(), metadata = CASE WHEN $5 IN ('finished', 'abandoned') AND $6::jsonb IS NOT NULL THEN jsonb_set(r.metadata, '{{outcome}}', $6::jsonb) ELSE r.metadata END FROM plan p WHERE r.id = $1 AND r.plan_id = $2 AND p.id = r.plan_id AND p.user_id = $3 RETURNING {RUN_COLUMNS_QUALIFIED}"
+        "UPDATE agent_run r SET last_ack_sequence = GREATEST(r.last_ack_sequence, $4), status = CASE WHEN $5 IN ('finished', 'abandoned') AND r.status <> 'active' THEN r.status ELSE COALESCE($5, r.status) END, last_heartbeat_at = now(), updated_at = now(), metadata = CASE WHEN $5 IN ('finished', 'abandoned') AND r.status = 'active' AND $6::jsonb IS NOT NULL THEN jsonb_set(r.metadata, '{{outcome}}', $6::jsonb) ELSE r.metadata END FROM plan p WHERE r.id = $1 AND r.plan_id = $2 AND p.id = r.plan_id AND p.user_id = $3 RETURNING {RUN_COLUMNS_QUALIFIED}"
     );
     let outcome = outcome.map(|o| Json(serde_json::json!(o)));
     sqlx::query_as::<_, AgentRun>(&sql)
@@ -634,7 +638,7 @@ pub async fn profile_stats(pool: &PgPool, user_id: &str) -> AppResult<Vec<Profil
                       count(*) FILTER (WHERE r.status = 'abandoned') AS abandoned,
                       (avg(COALESCE((r.metadata->'outcome'->>'tokensIn')::bigint, 0)
                           + COALESCE((r.metadata->'outcome'->>'tokensOut')::bigint, 0))
-                          FILTER (WHERE r.metadata->'outcome' ? 'tokensIn' OR r.metadata->'outcome' ? 'tokensOut'))::float8 AS avg_tokens
+                          FILTER (WHERE jsonb_typeof(r.metadata->'outcome'->'tokensIn') = 'number' OR jsonb_typeof(r.metadata->'outcome'->'tokensOut') = 'number'))::float8 AS avg_tokens
                FROM agent_run r JOIN plan p ON p.id = r.plan_id
                WHERE p.user_id = $1
                GROUP BY 1

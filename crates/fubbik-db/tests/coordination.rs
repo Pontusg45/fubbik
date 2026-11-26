@@ -1934,3 +1934,60 @@ async fn stats_group_runs_and_verdicts_by_profile(pool: sqlx::PgPool) {
     assert_eq!(opus.avg_tokens, None);
     assert_eq!((opus.approved, opus.changes_requested), (0, 0));
 }
+
+#[sqlx::test]
+async fn empty_outcome_does_not_count_toward_avg_tokens(pool: sqlx::PgPool) {
+    // Given a run finished with an empty outcome
+    let (user_id, plan_id, _task) = board(&pool, "empty-outcome").await;
+    let run = run_with_caps(&pool, &user_id, &plan_id, "w", &["haiku"]).await;
+    coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &run.id,
+        0,
+        Some("finished"),
+        Some(&coordination::RunOutcome::default()),
+    )
+    .await
+    .unwrap();
+    // When stats are read
+    let stats = coordination::profile_stats(&pool, &user_id).await.unwrap();
+    // Then the run is counted but contributes no token average
+    let haiku = stats.iter().find(|s| s.profile == "haiku").unwrap();
+    assert_eq!(haiku.finished, 1);
+    assert_eq!(haiku.avg_tokens, None);
+}
+
+#[sqlx::test]
+async fn finished_ack_does_not_overwrite_an_abandoned_run(pool: sqlx::PgPool) {
+    // Given an abandoned run
+    let (user_id, plan_id, _task) = board(&pool, "stale-ack").await;
+    let run = run_with_caps(&pool, &user_id, &plan_id, "w", &["sonnet"]).await;
+    coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &run.id,
+        0,
+        Some("abandoned"),
+        None,
+    )
+    .await
+    .unwrap();
+    // When a stale finished ack with an outcome arrives
+    let acked = coordination::ack_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        &run.id,
+        0,
+        Some("finished"),
+        Some(&outcome("sonnet", 5, 5)),
+    )
+    .await
+    .unwrap();
+    // Then the run stays abandoned and no outcome is written
+    assert_eq!(acked.status, "abandoned");
+    assert!(acked.metadata.0.get("outcome").is_none());
+}

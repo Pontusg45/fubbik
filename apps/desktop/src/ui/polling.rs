@@ -224,7 +224,12 @@ impl Workspace {
             detect_quiet(&mut self.quiet, &mut result.snapshot.sessions);
             let repo = &mut self.repos[index];
             if let (Some(prev), Some(Ok(knowledge))) = (&repo.snapshot, &repo.knowledge) {
-                ended.extend(ended_runs(prev, &result.snapshot, knowledge));
+                ended.extend(ended_runs(
+                    prev,
+                    &result.snapshot,
+                    knowledge,
+                    &mut self.suspected_ended,
+                ));
             }
             if let Some(prev) = &repo.snapshot {
                 alerts.extend(notify_changes(
@@ -329,29 +334,51 @@ pub(super) struct EndedRun {
     pub tokens: Option<u64>,
 }
 
+/// `suspected` holds sessions that vanished from the listing on the previous
+/// poll with their last known tokens: a session only counts as ended when it
+/// reports `Ended`, or has been missing on two consecutive polls (a failed or
+/// partial listing must not finish a live run).
 pub(super) fn ended_runs(
     prev: &RepoSnapshot,
     next: &RepoSnapshot,
     knowledge: &Knowledge,
+    suspected: &mut HashMap<String, Option<u64>>,
 ) -> Vec<EndedRun> {
-    prev.sessions
+    let mut candidates: Vec<(String, Option<u64>)> = prev
+        .sessions
         .iter()
-        .filter(|before| before.state.is_live())
-        .filter_map(|before| {
-            let after = next.sessions.iter().find(|s| s.id == before.id);
-            if after.is_some_and(|s| s.state.is_live()) {
-                return None;
-            }
-            let (board, run) = knowledge.run_for_session(&before.id)?;
-            let ours =
-                run.metadata.get("source").and_then(|s| s.as_str()) == Some("fubbik-desktop");
-            (ours && run.status == "active").then(|| EndedRun {
+        .filter(|s| s.state.is_live())
+        .map(|s| (s.id.clone(), s.tokens))
+        .collect();
+    for (id, tokens) in suspected.iter() {
+        if !candidates.iter().any(|(c, _)| c == id) {
+            candidates.push((id.clone(), *tokens));
+        }
+    }
+    let mut ended = Vec::new();
+    for (id, before_tokens) in candidates {
+        let after = next.sessions.iter().find(|s| s.id == id);
+        if after.is_some_and(|s| s.state.is_live()) {
+            suspected.remove(&id);
+            continue;
+        }
+        if after.is_none() && suspected.insert(id.clone(), before_tokens).is_none() {
+            continue; // first miss: wait for a second poll
+        }
+        suspected.remove(&id);
+        let Some((board, run)) = knowledge.run_for_session(&id) else {
+            continue;
+        };
+        let ours = run.metadata.get("source").and_then(|s| s.as_str()) == Some("fubbik-desktop");
+        if ours && run.status == "active" {
+            ended.push(EndedRun {
                 plan_id: board.plan_id.clone(),
                 run_id: run.id.clone(),
-                tokens: after.and_then(|s| s.tokens).or(before.tokens),
-            })
-        })
-        .collect()
+                tokens: after.and_then(|s| s.tokens).or(before_tokens),
+            });
+        }
+    }
+    ended
 }
 
 /// MCP and hook state, and each worktree's CLAUDE.md against the generated one.
@@ -516,7 +543,12 @@ mod tests {
         let prev = snapshot(vec![claude("s1", SessionState::Busy, Some(10))]);
         let next = snapshot(vec![claude("s1", SessionState::Ended, Some(500))]);
         // When
-        let ended = ended_runs(&prev, &next, &knowledge_with("active", "fubbik-desktop"));
+        let ended = ended_runs(
+            &prev,
+            &next,
+            &knowledge_with("active", "fubbik-desktop"),
+            &mut HashMap::new(),
+        );
         // Then
         assert_eq!(
             ended,
@@ -526,13 +558,19 @@ mod tests {
                 tokens: Some(500)
             }]
         );
-        // And a vanished session counts too, with the last known tokens
-        let gone = ended_runs(
-            &prev,
-            &snapshot(vec![]),
-            &knowledge_with("active", "fubbik-desktop"),
-        );
+        // And a vanished session counts only after two polls, with the last known tokens
+        let k = knowledge_with("active", "fubbik-desktop");
+        let mut suspected = HashMap::new();
+        let first = ended_runs(&prev, &snapshot(vec![]), &k, &mut suspected);
+        assert!(first.is_empty());
+        let gone = ended_runs(&snapshot(vec![]), &snapshot(vec![]), &k, &mut suspected);
         assert_eq!(gone[0].tokens, Some(10));
+        // But reappearing live clears the suspicion
+        let mut suspected = HashMap::new();
+        ended_runs(&prev, &snapshot(vec![]), &k, &mut suspected);
+        let live = snapshot(vec![claude("s1", SessionState::Idle, None)]);
+        assert!(ended_runs(&snapshot(vec![]), &live, &k, &mut suspected).is_empty());
+        assert!(suspected.is_empty());
     }
 
     #[test]
@@ -541,13 +579,35 @@ mod tests {
         let live = snapshot(vec![claude("s1", SessionState::Idle, None)]);
         let ended = snapshot(vec![claude("s1", SessionState::Ended, None)]);
         // Still live
-        assert!(ended_runs(&prev, &live, &knowledge_with("active", "fubbik-desktop")).is_empty());
+        assert!(
+            ended_runs(
+                &prev,
+                &live,
+                &knowledge_with("active", "fubbik-desktop"),
+                &mut HashMap::new()
+            )
+            .is_empty()
+        );
         // The agent already finished it
         assert!(
-            ended_runs(&prev, &ended, &knowledge_with("finished", "fubbik-desktop")).is_empty()
+            ended_runs(
+                &prev,
+                &ended,
+                &knowledge_with("finished", "fubbik-desktop"),
+                &mut HashMap::new()
+            )
+            .is_empty()
         );
         // Not started by the desktop
-        assert!(ended_runs(&prev, &ended, &knowledge_with("active", "cli")).is_empty());
+        assert!(
+            ended_runs(
+                &prev,
+                &ended,
+                &knowledge_with("active", "cli"),
+                &mut HashMap::new()
+            )
+            .is_empty()
+        );
     }
 
     #[test]
