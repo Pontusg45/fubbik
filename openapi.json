@@ -7722,6 +7722,63 @@
         }
       }
     },
+    "/api/plans/{planId}/board/tasks/{taskId}/review": {
+      "post": {
+        "tags": [
+          "crate::coordination::routes"
+        ],
+        "operationId": "review_task",
+        "parameters": [
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransitionTaskResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/plans/{planId}/board/tasks/{taskId}/transition": {
       "post": {
         "tags": [
@@ -19825,6 +19882,40 @@
           "draft",
           "reviewed",
           "approved"
+        ]
+      },
+      "ReviewTaskBody": {
+        "type": "object",
+        "description": "Body of `POST .../board/tasks/{taskId}/review`.",
+        "required": [
+          "runId",
+          "verdict",
+          "clientMutationId"
+        ],
+        "properties": {
+          "clientMutationId": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runId": {
+            "type": "string",
+            "description": "The reviewing run: needs `review`/`orchestrate` capability or must be\nthe parent of the worker run that moved the task to review."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/ReviewVerdict"
+          }
+        }
+      },
+      "ReviewVerdict": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "changes_requested"
         ]
       },
       "SavedGraph": {

@@ -692,6 +692,15 @@ async fn every_coordination_endpoint_requires_a_session(pool: sqlx::PgPool) {
         ),
         (
             "POST",
+            "/api/plans/plan/board/tasks/task/review",
+            Some(serde_json::json!({
+                "runId": "run",
+                "verdict": "approve",
+                "clientMutationId": "review"
+            })),
+        ),
+        (
+            "POST",
             "/api/plans/plan/board/entries",
             Some(serde_json::json!({
                 "runId": "run",
@@ -1047,4 +1056,98 @@ async fn assign_endpoint_validates_profile_and_assignee(pool: sqlx::PgPool) {
     let body = json(cleared).await;
     assert!(body["task"]["agentProfile"].is_null());
     assert_eq!(body["task"]["assignedRunId"], worker_id);
+}
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn review_gate_flow_works_over_http(pool: sqlx::PgPool) {
+    // Given a plan with the review gate on (metadata passes through plan create)
+    let app = TestApp::new(pool);
+    let user = signup(app.clone(), "gated@coord.test").await;
+    let created = send(
+        app.clone(),
+        &user,
+        "POST",
+        "/api/plans",
+        Some(serde_json::json!({
+            "title": "Gated", "tasks": [{ "title": "Work" }], "metadata": { "reviewGate": true }
+        })),
+    )
+    .await;
+    let plan_id = json(created).await["id"].as_str().unwrap().to_string();
+    let detail = json(
+        send(
+            app.clone(),
+            &user,
+            "GET",
+            &format!("/api/plans/{plan_id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(detail["plan"]["metadata"]["reviewGate"], true);
+    let task_id = detail["tasks"][0]["id"].as_str().unwrap().to_string();
+    let worker = join_run(app.clone(), &user, &plan_id, "worker").await;
+    let boss = send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!("/api/plans/{plan_id}/board/runs"),
+        Some(serde_json::json!({"handle": "boss", "externalKey": "integration/boss", "capabilities": ["orchestrate"]})),
+    )
+    .await;
+    let boss = json(boss).await;
+    let base = format!("/api/plans/{plan_id}/board/tasks/{task_id}");
+    send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!("{base}/claim"),
+        Some(serde_json::json!({"runId": worker["id"], "action": "claim", "leaseSeconds": 600})),
+    )
+    .await;
+    // When the worker tries done, then review
+    let done = send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!("{base}/transition"),
+        Some(
+            serde_json::json!({"runId": worker["id"], "status": "done", "clientMutationId": "t1"}),
+        ),
+    )
+    .await;
+    assert_eq!(done.status(), StatusCode::BAD_REQUEST);
+    let review = send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!("{base}/transition"),
+        Some(serde_json::json!({"runId": worker["id"], "status": "review", "clientMutationId": "t2"})),
+    )
+    .await;
+    assert_eq!(review.status(), StatusCode::OK);
+    // And a plain run may not review, but the orchestrator may
+    let denied = send(
+        app.clone(),
+        &user,
+        "POST",
+        &format!("{base}/review"),
+        Some(serde_json::json!({"runId": worker["id"], "verdict": "approve", "clientMutationId": "r0"})),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::CONFLICT);
+    let approved = send(
+        app,
+        &user,
+        "POST",
+        &format!("{base}/review"),
+        Some(serde_json::json!({"runId": boss["id"], "verdict": "approve", "clientMutationId": "r1"})),
+    )
+    .await;
+    // Then the task is done with a decision entry
+    assert_eq!(approved.status(), StatusCode::OK);
+    let body = json(approved).await;
+    assert_eq!(body["task"]["status"], "done");
+    assert_eq!(body["entry"]["metadata"]["verdict"], "approved");
 }

@@ -15,7 +15,14 @@ pub const ENTRY_KINDS: [&str; 8] = [
     "note", "question", "answer", "progress", "decision", "handoff", "artifact", "system",
 ];
 pub const RUN_STATUSES: [&str; 3] = ["active", "finished", "abandoned"];
-pub const TASK_STATUSES: [&str; 5] = ["pending", "in_progress", "done", "skipped", "blocked"];
+pub const TASK_STATUSES: [&str; 6] = [
+    "pending",
+    "in_progress",
+    "review",
+    "done",
+    "skipped",
+    "blocked",
+];
 
 /// Whether run `{caller}` may claim task `t`: it is the assignee, or the task
 /// is unassigned (or assigned to an abandoned run) and the task's profile, if
@@ -617,7 +624,7 @@ pub async fn claim_task(
            JOIN agent_run r ON r.id = $4 AND r.plan_id = t.plan_id
            JOIN plan p ON p.id = t.plan_id AND p.user_id = $1
            WHERE t.id = $3 AND t.plan_id = $2
-             AND t.status NOT IN ('done', 'skipped')
+             AND t.status NOT IN ('done', 'skipped', 'review')
              AND {eligible}
              AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
                              JOIN plan_task dt ON dt.id = d.depends_on_task_id
@@ -659,7 +666,7 @@ pub async fn claim_task(
     let Some(task_status) = task_status else {
         return Err(AppError::NotFound("Plan task".into()));
     };
-    if matches!(task_status.as_str(), "done" | "skipped") {
+    if matches!(task_status.as_str(), "done" | "skipped" | "review") {
         return Err(AppError::Conflict(format!("task is {task_status}")));
     }
     let unfinished: Vec<String> = sqlx::query_scalar(
@@ -928,9 +935,33 @@ pub async fn transition_claimed_task(
         ));
     }
 
+    if status == "done" {
+        let gated: bool = sqlx::query_scalar(
+            "SELECT metadata @> '{\"reviewGate\":true}'::jsonb FROM plan WHERE id=$1",
+        )
+        .bind(plan_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if gated {
+            return Err(AppError::Validation(
+                "this plan has a review gate: move the task to review".into(),
+            ));
+        }
+    }
+
     crate::repo::plan::transition_task_in_tx(&mut tx, user_id, plan_id, task_id, status)
         .await?
         .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+    if status == "review" {
+        sqlx::query(
+            "UPDATE plan_task SET metadata = metadata || jsonb_build_object('lastWorkerRunId', $3::text) WHERE id=$1 AND plan_id=$2",
+        )
+        .bind(task_id)
+        .bind(plan_id)
+        .bind(run_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let entry_id = crate::new_id();
     let insert = format!(
         "INSERT INTO coordination_entry (id,plan_id,task_id,author_run_id,kind,body,metadata,client_mutation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING {ENTRY_COLUMNS}"
@@ -946,7 +977,7 @@ pub async fn transition_claimed_task(
         .bind(client_mutation_id)
         .fetch_one(&mut *tx)
         .await?;
-    if matches!(status, "done" | "skipped") {
+    if matches!(status, "done" | "skipped" | "review") {
         sqlx::query("DELETE FROM plan_task_claim WHERE task_id=$1 AND plan_id=$2")
             .bind(task_id)
             .bind(plan_id)
@@ -1101,6 +1132,163 @@ pub async fn assign_task(
     Ok((task, entry))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Approve,
+    ChangesRequested,
+}
+
+impl Verdict {
+    fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Approve => "approved",
+            Verdict::ChangesRequested => "changes_requested",
+        }
+    }
+}
+
+/// Closes a task in `review`. Allowed for runs whose capabilities include
+/// `review` or `orchestrate`, or the parent of the worker run that moved the
+/// task to review. Approve marks the task `done` (unblocking dependents);
+/// changes-requested returns it to `pending`, assigned to the last worker.
+/// Journals a `decision` entry with `metadata.{verdict, workerRunId, profile}`.
+/// Works whether or not the plan's review gate is currently on.
+#[allow(clippy::too_many_arguments)]
+pub async fn review_task(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+    reviewer_run_id: &str,
+    verdict: Verdict,
+    note: Option<&str>,
+    client_mutation_id: &str,
+) -> AppResult<(PlanTask, CoordinationEntry)> {
+    if client_mutation_id.trim().is_empty() {
+        return Err(AppError::Validation("clientMutationId is required".into()));
+    }
+    let Some(reviewer) = find_run(pool, user_id, plan_id, reviewer_run_id).await? else {
+        return Err(AppError::NotFound("Agent run".into()));
+    };
+    let body = note
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| match verdict {
+            Verdict::Approve => "Approved".to_owned(),
+            Verdict::ChangesRequested => "Changes requested".to_owned(),
+        });
+
+    let mut tx = pool.begin().await?;
+    let locked: Option<Json<serde_json::Value>> = sqlx::query_scalar(
+        "SELECT t.metadata FROM plan_task t JOIN plan p ON p.id=t.plan_id AND p.user_id=$1 WHERE t.id=$2 AND t.plan_id=$3 FOR UPDATE OF t",
+    )
+    .bind(user_id)
+    .bind(task_id)
+    .bind(plan_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(Json(task_metadata)) = locked else {
+        return Err(AppError::NotFound("Plan task".into()));
+    };
+    let worker_run_id = task_metadata
+        .get("lastWorkerRunId")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    let worker = match &worker_run_id {
+        Some(id) => find_run(pool, user_id, plan_id, id).await?,
+        None => None,
+    };
+    let profile = worker
+        .as_ref()
+        .and_then(|w| w.capabilities.0.first().cloned());
+    let metadata = serde_json::json!({
+        "operation": "task_review",
+        "taskId": task_id,
+        "verdict": verdict.as_str(),
+        "workerRunId": worker_run_id,
+        "profile": profile,
+    });
+
+    if let Some(existing) = load_entry_in_tx(&mut tx, reviewer_run_id, client_mutation_id).await? {
+        if !same_transition_entry(&existing, plan_id, task_id, "decision", &body, &metadata) {
+            return Err(AppError::Conflict(
+                "clientMutationId was reused with a different task review".into(),
+            ));
+        }
+        let task = find_task_in_tx(&mut tx, user_id, plan_id, task_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+        tx.commit().await?;
+        return Ok((task, existing));
+    }
+
+    let is_reviewer = reviewer
+        .capabilities
+        .0
+        .iter()
+        .any(|c| c == "review" || c == "orchestrate")
+        || worker
+            .as_ref()
+            .is_some_and(|w| w.parent_run_id.as_deref() == Some(reviewer_run_id));
+    if !is_reviewer {
+        return Err(AppError::Conflict(format!(
+            "run {reviewer_run_id} may not review this task"
+        )));
+    }
+    let status: String = sqlx::query_scalar("SELECT status FROM plan_task WHERE id=$1")
+        .bind(task_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if status != "review" {
+        return Err(AppError::Conflict(format!(
+            "task is {status}, not in review"
+        )));
+    }
+
+    match verdict {
+        Verdict::Approve => {
+            crate::repo::plan::transition_task_in_tx(&mut tx, user_id, plan_id, task_id, "done")
+                .await?
+                .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+        }
+        Verdict::ChangesRequested => {
+            sqlx::query(
+                "UPDATE plan_task SET status='pending', assigned_run_id=$3, updated_at=now() WHERE id=$1 AND plan_id=$2",
+            )
+            .bind(task_id)
+            .bind(plan_id)
+            .bind(&worker_run_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    let insert = format!(
+        "INSERT INTO coordination_entry (id,plan_id,task_id,author_run_id,kind,body,metadata,client_mutation_id) VALUES ($1,$2,$3,$4,'decision',$5,$6,$7) RETURNING {ENTRY_COLUMNS}"
+    );
+    let entry = sqlx::query_as::<_, CoordinationEntry>(&insert)
+        .bind(crate::new_id())
+        .bind(plan_id)
+        .bind(task_id)
+        .bind(reviewer_run_id)
+        .bind(&body)
+        .bind(Json(metadata))
+        .bind(client_mutation_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE agent_run SET last_heartbeat_at = now() WHERE id = $1 AND plan_id = $2")
+        .bind(reviewer_run_id)
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    board_events::notify_in_tx(&mut tx, plan_id).await?;
+    let task = find_task_in_tx(&mut tx, user_id, plan_id, task_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Plan task".into()))?;
+    tx.commit().await?;
+    Ok((task, entry))
+}
+
 async fn find_task_in_tx(
     tx: &mut Transaction<'_, Postgres>,
     user_id: &str,
@@ -1181,7 +1369,7 @@ pub async fn claim_next_task(
         r#"SELECT t.id FROM plan_task t
            LEFT JOIN plan_task_claim c ON c.task_id = t.id
            WHERE t.plan_id = $1
-             AND t.status NOT IN ('done', 'skipped', 'blocked')
+             AND t.status NOT IN ('done', 'skipped', 'blocked', 'review')
              AND ($2::text IS NULL OR t.space_id IS NULL OR t.space_id = $2)
              AND (c.task_id IS NULL OR c.lease_expires_at <= now())
              AND {eligible}

@@ -12,7 +12,7 @@ import type { CoordinationClaim } from "./plan-coordination-panel";
 import type { TaskDependency } from "./plan-tasks-section";
 import { useSpaceNames } from "./use-scope-names";
 
-export type TaskStatus = "pending" | "in_progress" | "done" | "skipped" | "blocked";
+export type TaskStatus = "pending" | "in_progress" | "review" | "done" | "skipped" | "blocked";
 
 export interface AcceptanceCriterion {
     text: string;
@@ -40,6 +40,7 @@ export interface Task {
 const STATUS_LABEL: Record<TaskStatus, string> = {
     pending: "Pending",
     in_progress: "In progress",
+    review: "In review",
     blocked: "Blocked",
     done: "Done",
     skipped: "Skipped"
@@ -48,6 +49,7 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
 const STATUS_DOT_CLASS: Record<TaskStatus, string> = {
     pending: "bg-slate-400",
     in_progress: "bg-blue-500",
+    review: "bg-violet-500",
     blocked: "bg-amber-500",
     done: "bg-emerald-500",
     skipped: "bg-zinc-500"

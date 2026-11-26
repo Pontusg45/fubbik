@@ -131,7 +131,7 @@ pub fn build_prompt(a: &Assignment) -> String {
             "\nStart by reading the relevant code, then propose a short plan before changing anything.\n",
         ),
         Mode::Dispatched { parent_run_id } => prompt.push_str(&format!(
-            "\nWork until every acceptance criterion holds; do not wait for approval. Ask questions with write_board_entry(kind=question, recipientRunId={parent_run_id}) and keep working on something else while you wait (read_board with waitSeconds). When finished, write a handoff entry (what changed, where, how you verified it) and move the task to done with update_board_task.\n"
+            "\nWork until every acceptance criterion holds; do not wait for approval. Ask questions with write_board_entry(kind=question, recipientRunId={parent_run_id}) and keep working on something else while you wait (read_board with waitSeconds). When finished, write a handoff entry (what changed, where, how you verified it) and move the task to review (or done if the plan has no review gate) with update_board_task.\n"
         )),
     }
     prompt
@@ -300,6 +300,7 @@ mod tests {
             id: "p1".into(),
             title: "Desktop".into(),
             status: "in_progress".into(),
+            review_gate: false,
             tasks: vec![],
         };
         let task = task("Prune");
@@ -362,6 +363,9 @@ mod tests {
         // Then
         assert!(prompt.contains("recipientRunId=parent-1"));
         assert!(prompt.contains("handoff"));
+        assert!(prompt.ends_with(
+            "and move the task to review (or done if the plan has no review gate) with update_board_task.\n"
+        ));
         assert!(!prompt.contains("propose a short plan"));
     }
 

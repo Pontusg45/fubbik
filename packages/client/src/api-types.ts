@@ -2494,6 +2494,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/plans/{planId}/board/tasks/{taskId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["review_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/plans/{planId}/board/tasks/{taskId}/transition": {
         parameters: {
             query?: never;
@@ -7105,6 +7121,19 @@ export interface components {
          * @enum {string}
          */
         ReviewStatus: "draft" | "reviewed" | "approved";
+        /** @description Body of `POST .../board/tasks/{taskId}/review`. */
+        ReviewTaskBody: {
+            clientMutationId: string;
+            note?: string | null;
+            /**
+             * @description The reviewing run: needs `review`/`orchestrate` capability or must be
+             *     the parent of the worker run that moved the task to review.
+             */
+            runId: string;
+            verdict: components["schemas"]["ReviewVerdict"];
+        };
+        /** @enum {string} */
+        ReviewVerdict: "approve" | "changes_requested";
         /**
          * @description `camelCase` serialisation matches every other wire type in this crate —
          *     see the note on `chunk::Chunk` for why that's mandatory, not cosmetic.
@@ -13585,6 +13614,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClaimResponse"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewTaskBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransitionTaskResponse"];
                 };
             };
             400: {

@@ -434,11 +434,10 @@ impl Workspace {
                 continue;
             };
             for plan in &knowledge.plan_details {
-                for task in plan
-                    .tasks
-                    .iter()
-                    .filter(|t| !matches!(t.status.as_str(), "done" | "skipped"))
-                {
+                let target = merged_task_status(plan.review_gate);
+                for task in plan.tasks.iter().filter(|t| {
+                    !matches!(t.status.as_str(), "done" | "skipped") && t.status != target
+                }) {
                     if let (Some(branch), Some(base)) = (&task.link.branch, &task.link.base_commit)
                     {
                         candidates.push((
@@ -449,6 +448,7 @@ impl Workspace {
                             task.clone(),
                             branch.clone(),
                             base.clone(),
+                            target,
                         ));
                     }
                 }
@@ -460,28 +460,32 @@ impl Workspace {
         let client = self.client.clone();
         let work = cx.background_executor().spawn(async move {
             let mut closed = Vec::new();
-            for (repo, path, main, plan, task, branch, base) in candidates {
+            for (repo, path, main, plan, task, branch, base, target) in candidates {
                 if !worktree::task_merged(&path, &branch, &base, &main) {
                     continue;
                 }
-                if client.set_task_status(&plan, &task.id, "done").is_err() {
+                if client.set_task_status(&plan, &task.id, target).is_err() {
                     continue;
                 }
                 // `git worktree remove` refuses a dirty tree: nothing is lost.
                 let removed = task.link.worktree.as_deref().is_some_and(|w| {
                     Path::new(w).is_dir() && worktree::remove(&path, Path::new(w)).is_ok()
                 });
-                closed.push((repo, plan, task, removed));
+                closed.push((repo, plan, task, removed, target));
             }
             closed
         });
         cx.spawn(async move |this, cx| {
             let closed = work.await;
             this.update(cx, |this, cx| {
-                for (repo, plan, task, removed) in closed {
+                for (repo, plan, task, removed, target) in closed {
                     let extra = if removed { ", worktree removed" } else { "" };
                     launch::notify(
-                        "Task done",
+                        if target == "review" {
+                            "Task ready for review"
+                        } else {
+                            "Task done"
+                        },
                         &format!("{} landed on main{extra}", task.title),
                     );
                     this.show_alert(Alert {
@@ -502,5 +506,23 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+}
+
+/// The status a task gets when its branch lands on main: `review` when the
+/// plan has a review gate (only the orchestrator or a reviewer closes it),
+/// else `done`.
+fn merged_task_status(review_gate: bool) -> &'static str {
+    if review_gate { "review" } else { "done" }
+}
+
+#[cfg(test)]
+mod merged_status_tests {
+    use super::merged_task_status;
+
+    #[test]
+    fn merged_task_goes_to_review_only_when_gated() {
+        assert_eq!(merged_task_status(true), "review");
+        assert_eq!(merged_task_status(false), "done");
     }
 }

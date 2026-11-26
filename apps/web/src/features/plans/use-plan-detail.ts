@@ -10,7 +10,7 @@ import type { Task, TaskStatus } from "./plan-task-card";
 export type PlanDetail = components["schemas"]["PlanDetail"];
 export type PlanDetailView = Omit<PlanDetail, "tasks" | "analyze"> & { tasks: Task[]; analyze: AnalyzeGroups };
 
-const TASK_STATUSES = new Set<TaskStatus>(["pending", "in_progress", "done", "skipped", "blocked"]);
+const TASK_STATUSES = new Set<TaskStatus>(["pending", "in_progress", "review", "done", "skipped", "blocked"]);
 
 function taskStatus(value: string): TaskStatus {
     if (TASK_STATUSES.has(value as TaskStatus)) return value as TaskStatus;

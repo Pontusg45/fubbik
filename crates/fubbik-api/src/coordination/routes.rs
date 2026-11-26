@@ -6,7 +6,7 @@ use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry};
 use super::dto::{
     AckRunBody, ActiveBoardQuery, ActiveRunsResponse, AssignTaskBody, BoardQuery, BoardSnapshot,
     ClaimBody, ClaimNextBody, ClaimNextResponse, ClaimResponse, CreateEntryBody, JoinRunBody,
-    TransitionTaskBody, TransitionTaskResponse,
+    ReviewTaskBody, TransitionTaskBody, TransitionTaskResponse,
 };
 use super::service;
 use crate::AppState;
@@ -87,6 +87,19 @@ pub async fn assign_task(
     ))
 }
 
+#[utoipa::path(post, path = "/api/plans/{planId}/board/tasks/{taskId}/review", request_body = ReviewTaskBody,
+    params(("planId" = String, Path,), ("taskId" = String, Path,)), responses((status = 200, body = TransitionTaskResponse), (status = 400), (status = 404), (status = 409)))]
+pub async fn review_task(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Path((plan_id, task_id)): Path<(String, String)>,
+    ReqJson(body): ReqJson<ReviewTaskBody>,
+) -> ApiResult<Json<TransitionTaskResponse>> {
+    Ok(Json(
+        service::review(&state.pool, &user.id, &plan_id, &task_id, body).await?,
+    ))
+}
+
 #[utoipa::path(post, path = "/api/plans/{planId}/board/entries", request_body = CreateEntryBody,
     params(("planId" = String, Path,)), responses((status = 200, body = CoordinationEntry), (status = 400), (status = 404), (status = 409)))]
 pub async fn write_entry(
@@ -155,6 +168,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/plans/{planId}/board/tasks/{taskId}/assign",
             post(assign_task),
+        )
+        .route(
+            "/api/plans/{planId}/board/tasks/{taskId}/review",
+            post(review_task),
         )
         .route("/api/plans/{planId}/board/entries", post(write_entry))
         .route(

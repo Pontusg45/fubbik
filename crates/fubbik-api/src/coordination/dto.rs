@@ -106,6 +106,25 @@ pub struct AssignTaskBody {
     pub client_mutation_id: String,
 }
 
+#[derive(Debug, Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewVerdict {
+    Approve,
+    ChangesRequested,
+}
+
+/// Body of `POST .../board/tasks/{taskId}/review`.
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewTaskBody {
+    /// The reviewing run: needs `review`/`orchestrate` capability or must be
+    /// the parent of the worker run that moved the task to review.
+    pub run_id: String,
+    pub verdict: ReviewVerdict,
+    pub note: Option<String>,
+    pub client_mutation_id: String,
+}
+
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TransitionTaskResponse {

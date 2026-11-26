@@ -74,6 +74,8 @@ pub struct PlanDetail {
     pub id: String,
     pub title: String,
     pub status: String,
+    /// `metadata.reviewGate`: workers' finished tasks go to review, not done.
+    pub review_gate: bool,
     pub tasks: Vec<Task>,
 }
 
@@ -916,6 +918,7 @@ fn parse_plan_detail(value: &Value) -> PlanDetail {
         id: s(plan, "id"),
         title: s(plan, "title"),
         status: s(plan, "status"),
+        review_gate: plan["metadata"]["reviewGate"].as_bool().unwrap_or(false),
         tasks: {
             let mut tasks: Vec<Task> = items(value, Some("tasks")).filter_map(parse_task).collect();
             for dep in items(value, Some("dependencies")) {

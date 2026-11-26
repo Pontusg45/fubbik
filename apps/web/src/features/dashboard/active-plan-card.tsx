@@ -27,6 +27,8 @@ function taskIcon(status: TaskStatus) {
             return <span className="font-bold text-emerald-500">✓</span>;
         case "in_progress":
             return <span className="font-bold text-blue-500">→</span>;
+        case "review":
+            return <span className="font-bold text-violet-500">?</span>;
         case "blocked":
             return <span className="font-bold text-amber-500">✗</span>;
         default:

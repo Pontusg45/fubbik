@@ -5,8 +5,8 @@ use sqlx::PgPool;
 use super::dto::{
     AckRunBody, ActiveRunsResponse, AssignTaskBody, BoardCursor, BoardPlan, BoardQuery,
     BoardSnapshot, BoardTask, ClaimAction, ClaimBody, ClaimNextBody, ClaimNextResponse,
-    ClaimResponse, CreateEntryBody, JoinRunBody, MAX_WAIT_SECONDS, TransitionTaskBody,
-    TransitionTaskResponse,
+    ClaimResponse, CreateEntryBody, JoinRunBody, MAX_WAIT_SECONDS, ReviewTaskBody, ReviewVerdict,
+    TransitionTaskBody, TransitionTaskResponse,
 };
 
 pub async fn join(
@@ -177,6 +177,31 @@ pub async fn assign(
             agent_profile: body.agent_profile,
             assignee_run_id: body.assignee_run_id,
         },
+        &body.client_mutation_id,
+    )
+    .await?;
+    Ok(TransitionTaskResponse { task, entry })
+}
+
+pub async fn review(
+    pool: &PgPool,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+    body: ReviewTaskBody,
+) -> AppResult<TransitionTaskResponse> {
+    let verdict = match body.verdict {
+        ReviewVerdict::Approve => coordination::Verdict::Approve,
+        ReviewVerdict::ChangesRequested => coordination::Verdict::ChangesRequested,
+    };
+    let (task, entry) = coordination::review_task(
+        pool,
+        user_id,
+        plan_id,
+        task_id,
+        &body.run_id,
+        verdict,
+        body.note.as_deref(),
         &body.client_mutation_id,
     )
     .await?;

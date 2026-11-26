@@ -530,6 +530,7 @@ fn plan_with_tasks() -> crate::fubbik::PlanDetail {
         id: "p1".into(),
         title: "Desktop".into(),
         status: "in_progress".into(),
+        review_gate: false,
         tasks: vec![
             task("a", "in_progress", &[]),
             task("b", "pending", &["a"]),

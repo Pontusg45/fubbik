@@ -1138,3 +1138,289 @@ async fn assign_writes_decision_entry(pool: sqlx::PgPool) {
     assert_eq!(cleared.agent_profile, None);
     assert_eq!(cleared.assigned_run_id.as_deref(), Some(worker.id.as_str()));
 }
+
+async fn set_gate(pool: &sqlx::PgPool, plan_id: &str, on: bool) {
+    sqlx::query(
+        "UPDATE plan SET metadata = jsonb_build_object('reviewGate', $2::bool) WHERE id = $1",
+    )
+    .bind(plan_id)
+    .bind(on)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn worker_to_review(
+    pool: &sqlx::PgPool,
+    user_id: &str,
+    plan_id: &str,
+    task_id: &str,
+    worker: &coordination::AgentRun,
+) -> plan::PlanTask {
+    coordination::claim_task(pool, user_id, plan_id, task_id, &worker.id, 600)
+        .await
+        .unwrap();
+    coordination::transition_claimed_task(
+        pool,
+        user_id,
+        plan_id,
+        task_id,
+        &worker.id,
+        "review",
+        Some("ready"),
+        &format!(
+            "to-review-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ),
+    )
+    .await
+    .unwrap()
+    .0
+}
+
+#[sqlx::test]
+async fn worker_review_releases_claim(pool: sqlx::PgPool) {
+    // Given a worker holding a claim
+    let (user_id, plan_id, task_id) = board(&pool, "review-release").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    // When it moves the task to review
+    let task = worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    // Then the claim is released and the worker is recorded
+    assert_eq!(task.status, "review");
+    assert_eq!(task.metadata.0["lastWorkerRunId"], worker.id.as_str());
+    assert!(
+        coordination::list_claims(&pool, &user_id, &plan_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // And nobody can claim a task under review
+    let other = run(&pool, &user_id, &plan_id, "other").await;
+    let err = coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &other.id, 600)
+        .await
+        .unwrap_err();
+    assert!(conflict_message(err).contains("review"));
+}
+
+#[sqlx::test]
+async fn worker_done_rejected_when_gate_on(pool: sqlx::PgPool) {
+    // Given a plan with the review gate on
+    let (user_id, plan_id, task_id) = board(&pool, "gate-on").await;
+    set_gate(&pool, &plan_id, true).await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &worker.id, 600)
+        .await
+        .unwrap();
+    // When the worker moves the task straight to done
+    let err = coordination::transition_claimed_task(
+        &pool, &user_id, &plan_id, &task_id, &worker.id, "done", None, "d1",
+    )
+    .await
+    .unwrap_err();
+    // Then it is rejected with the exact message
+    match err {
+        fubbik_core::error::AppError::Validation(m) => {
+            assert_eq!(m, "this plan has a review gate: move the task to review")
+        }
+        other => panic!("expected validation, got {other:?}"),
+    }
+}
+
+#[sqlx::test]
+async fn review_endpoint_works_with_gate_off(pool: sqlx::PgPool) {
+    // Given a task in review on a plan whose gate is off
+    let (user_id, plan_id, task_id) = board(&pool, "gate-off").await;
+    set_gate(&pool, &plan_id, false).await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    // When the orchestrator approves
+    let (task, entry) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::Approve,
+        Some("lgtm"),
+        "r1",
+    )
+    .await
+    .unwrap();
+    // Then the task is done and the decision entry carries the verdict
+    assert_eq!(task.status, "done");
+    assert_eq!(entry.kind, "decision");
+    assert_eq!(entry.metadata.0["verdict"], "approved");
+    assert_eq!(entry.metadata.0["workerRunId"], worker.id.as_str());
+    assert!(entry.metadata.0["profile"].is_null());
+    // And a retry returns the same entry
+    let (_, again) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::Approve,
+        Some("lgtm"),
+        "r1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.id, entry.id);
+}
+
+#[sqlx::test]
+async fn approve_unblocks_dependents(pool: sqlx::PgPool) {
+    // Given B (blocked) depends on A, and A is in review
+    let (user_id, plan_id, a) = board(&pool, "approve-unblock").await;
+    let b = task(&pool, &user_id, &plan_id, "B").await;
+    plan::add_task_dependency(&pool, &user_id, &plan_id, &b, &a)
+        .await
+        .unwrap();
+    set_status(&pool, &b, "blocked").await;
+    set_gate(&pool, &plan_id, true).await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &a, &worker).await;
+    // Then B stays blocked while A is in review
+    let b_task = plan::find_task_by_id(&pool, &user_id, &plan_id, &b)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(b_task.status, "blocked");
+    // When A is approved
+    coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &a,
+        &boss.id,
+        coordination::Verdict::Approve,
+        None,
+        "r1",
+    )
+    .await
+    .unwrap();
+    // Then B becomes pending
+    let b_task = plan::find_task_by_id(&pool, &user_id, &plan_id, &b)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(b_task.status, "pending");
+}
+
+#[sqlx::test]
+async fn changes_requested_reassigns_last_worker(pool: sqlx::PgPool) {
+    // Given a task in review whose worker has since finished
+    let (user_id, plan_id, task_id) = board(&pool, "changes").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    // When changes are requested
+    let (task, entry) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::ChangesRequested,
+        Some("add tests"),
+        "r1",
+    )
+    .await
+    .unwrap();
+    // Then it is pending and assigned back to that worker
+    assert_eq!(task.status, "pending");
+    assert_eq!(task.assigned_run_id.as_deref(), Some(worker.id.as_str()));
+    assert_eq!(entry.metadata.0["verdict"], "changes_requested");
+    assert_eq!(entry.metadata.0["profile"], "sonnet");
+    assert_eq!(entry.body, "add tests");
+    // And the worker can claim it again
+    coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &worker.id, 600)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn review_requires_reviewer_capability(pool: sqlx::PgPool) {
+    // Given a task in review by a worker with a parent run
+    let (user_id, plan_id, task_id) = board(&pool, "reviewer").await;
+    let parent = run(&pool, &user_id, &plan_id, "parent").await;
+    let worker = coordination::join_run(
+        &pool,
+        &user_id,
+        &plan_id,
+        coordination::JoinRun {
+            handle: "worker".into(),
+            parent_run_id: Some(parent.id.clone()),
+            external_key: Some("test/worker".into()),
+            capabilities: vec![],
+            metadata: serde_json::json!({}),
+        },
+    )
+    .await
+    .unwrap();
+    let stranger = run(&pool, &user_id, &plan_id, "stranger").await;
+    let reviewer = run_with_caps(&pool, &user_id, &plan_id, "rev", &["review"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    // When a plain run reviews
+    let err = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &stranger.id,
+        coordination::Verdict::Approve,
+        None,
+        "r0",
+    )
+    .await
+    .unwrap_err();
+    // Then it is refused
+    assert!(conflict_message(err).contains("may not review this task"));
+    // And the worker may not review itself
+    assert!(
+        coordination::review_task(
+            &pool,
+            &user_id,
+            &plan_id,
+            &task_id,
+            &worker.id,
+            coordination::Verdict::Approve,
+            None,
+            "r00",
+        )
+        .await
+        .is_err()
+    );
+    // When the parent run changes its mind and a reviewer-capability run approves, both work
+    coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &parent.id,
+        coordination::Verdict::ChangesRequested,
+        None,
+        "r1",
+    )
+    .await
+    .unwrap();
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    let (task, _) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &reviewer.id,
+        coordination::Verdict::Approve,
+        None,
+        "r2",
+    )
+    .await
+    .unwrap();
+    assert_eq!(task.status, "done");
+}

@@ -1331,7 +1331,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         // Then all fifty-eight tools are unique and expose object schemas
-        assert_eq!(count, 59);
+        assert_eq!(count, 60);
         assert_eq!(names.len(), count);
         assert!(
             catalog

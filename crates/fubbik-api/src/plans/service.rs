@@ -566,7 +566,14 @@ pub async fn reorder_analyze_items(
 /// `plan_task.status` is unconstrained free text at the DB and schema
 /// level, validated only here — never a Rust enum, same rule as every
 /// other status-shaped column in this domain.
-const VALID_TASK_STATUSES: [&str; 5] = ["pending", "in_progress", "done", "skipped", "blocked"];
+const VALID_TASK_STATUSES: [&str; 6] = [
+    "pending",
+    "in_progress",
+    "review",
+    "done",
+    "skipped",
+    "blocked",
+];
 
 /// Node's `VALID_TASK_RELATIONS` (`legacy/api/src/plans/service.ts:9`).
 /// `plan_task_chunk.relation` is unconstrained free text at the DB and

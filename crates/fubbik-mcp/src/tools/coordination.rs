@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::api::ApiClient;
 
-const NAMES: [&str; 10] = [
+const NAMES: [&str; 11] = [
     "join_board",
     "read_board",
     "claim_task",
@@ -15,6 +15,7 @@ const NAMES: [&str; 10] = [
     "list_active_runs",
     "list_agent_profiles",
     "assign_task",
+    "review_task",
 ];
 
 pub(crate) fn handles(name: &str) -> bool {
@@ -130,6 +131,18 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
                 .await?,
             )
         }
+        "review_task" => {
+            let plan_id = required(arguments, "planId")?;
+            let task_id = required(arguments, "taskId")?;
+            json_result(
+                api.send(
+                    Method::POST,
+                    &format!("/api/plans/{plan_id}/board/tasks/{task_id}/review"),
+                    without(arguments, &["planId", "taskId"]),
+                )
+                .await?,
+            )
+        }
         "list_agent_profiles" => json_result(api.get("/api/agent-profiles", &[]).await?),
         _ => bail!("unknown coordination tool: {name}"),
     }
@@ -165,7 +178,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "update_board_task",
             "Transition a task held by this run",
             object(
-                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"runId":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done","skipped","blocked"]},"note":{"type":"string"},"clientMutationId":{"type":"string"}}),
+                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"runId":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","review","done","skipped","blocked"]},"note":{"type":"string"},"clientMutationId":{"type":"string"}}),
                 &["planId", "taskId", "runId", "status", "clientMutationId"],
             ),
         ),
@@ -204,6 +217,14 @@ pub(crate) fn definitions() -> Vec<Value> {
             object(
                 json!({"planId":{"type":"string"},"taskId":{"type":"string"},"runId":{"type":"string","description":"The assigning (orchestrator) run"},"agentProfile":{"type":["string","null"]},"assigneeRunId":{"type":["string","null"]},"clientMutationId":{"type":"string"}}),
                 &["planId", "taskId", "runId", "clientMutationId"],
+            ),
+        ),
+        tool(
+            "review_task",
+            "Close a task that a worker moved to review (orchestrator, a run with the review capability, or the worker's parent run). verdict approve marks it done and unblocks dependents; changes_requested returns it to pending, assigned to the worker that did the work",
+            object(
+                json!({"planId":{"type":"string"},"taskId":{"type":"string"},"runId":{"type":"string","description":"The reviewing run"},"verdict":{"type":"string","enum":["approve","changes_requested"]},"note":{"type":"string"},"clientMutationId":{"type":"string"}}),
+                &["planId", "taskId", "runId", "verdict", "clientMutationId"],
             ),
         ),
         tool(
@@ -514,5 +535,29 @@ mod tests {
 
         // Then the API response is preserved
         assert_eq!(result["structuredContent"]["entry"]["kind"], "decision");
+    }
+
+    #[tokio::test]
+    async fn review_task_posts_verdict_without_path_identifiers() {
+        // Given a review endpoint expecting the verdict fields only
+        let api = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path(
+                "/api/plans/plan-1/board/tasks/task-1/review",
+            ))
+            .and(wiremock::matchers::body_json(
+                json!({"runId":"run-1","verdict":"approve","note":"ok","clientMutationId":"m-1"}),
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                json!({"task":{"id":"task-1","status":"done"},"entry":{"kind":"decision"}}),
+            ))
+            .mount(&api)
+            .await;
+
+        // When the review tool runs
+        let result = call(&ApiClient::new(api.uri()), "review_task", &json!({"planId":"plan-1","taskId":"task-1","runId":"run-1","verdict":"approve","note":"ok","clientMutationId":"m-1"})).await.unwrap();
+
+        // Then the API response is preserved
+        assert_eq!(result["structuredContent"]["task"]["status"], "done");
     }
 }
