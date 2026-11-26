@@ -619,8 +619,16 @@ async fn claim_next_skips_task_overlapping_live_claim(pool: sqlx::PgPool) {
         .unwrap();
     // Then B is skipped and C is taken
     assert_eq!(got.1.id, c);
-    // And explicit claim of B still works
-    coordination::claim_task(&pool, &user_id, &plan_id, &b, &run2.id, 600)
+    // And explicit claim of B is rejected with the same guard
+    let err = coordination::claim_task(&pool, &user_id, &plan_id, &b, &run2.id, 600)
+        .await
+        .unwrap_err();
+    assert!(conflict_message(err).contains("task overlaps paths of task"));
+    // While a non-overlapping explicit claim and a renewal of A still work
+    coordination::claim_task(&pool, &user_id, &plan_id, &c, &run2.id, 600)
+        .await
+        .unwrap();
+    coordination::claim_task(&pool, &user_id, &plan_id, &a, &run1.id, 600)
         .await
         .unwrap();
 }
@@ -1990,4 +1998,112 @@ async fn finished_ack_does_not_overwrite_an_abandoned_run(pool: sqlx::PgPool) {
     // Then the run stays abandoned and no outcome is written
     assert_eq!(acked.status, "abandoned");
     assert!(acked.metadata.0.get("outcome").is_none());
+}
+
+#[sqlx::test]
+async fn task_assigned_to_finished_run_is_claimable_again(pool: sqlx::PgPool) {
+    // Given a changes-requested task still assigned to a finished run
+    let (user_id, plan_id, task_id) = board(&pool, "finished-assignee").await;
+    let done = run(&pool, &user_id, &plan_id, "done").await;
+    let other = run(&pool, &user_id, &plan_id, "other").await;
+    set_assignee(&pool, &task_id, &done.id).await;
+    sqlx::query("UPDATE agent_run SET status = 'finished' WHERE id = $1")
+        .bind(&done.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // When another run claims it
+    coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &other.id, 600)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn review_ignores_unknown_worker_run_and_prefers_task_profile(pool: sqlx::PgPool) {
+    // Given a task in review whose metadata names a run that does not exist
+    let (user_id, plan_id, task_id) = board(&pool, "review-bogus-worker").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    set_profile(&pool, &task_id, "opus").await;
+    sqlx::query("UPDATE plan_task SET metadata = jsonb_set(metadata, '{lastWorkerRunId}', '\"ghost\"') WHERE id = $1")
+        .bind(&task_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // When changes are requested
+    let (task, entry) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::ChangesRequested,
+        None,
+        "r-ghost",
+    )
+    .await
+    .unwrap();
+    // Then the ghost id is not bound, and the task's profile labels the verdict
+    assert_eq!(task.assigned_run_id, None);
+    assert!(entry.metadata.0["workerRunId"].is_null());
+    assert_eq!(entry.metadata.0["profile"], "opus");
+}
+
+#[sqlx::test]
+async fn worker_skipped_rejected_when_gate_on(pool: sqlx::PgPool) {
+    // Given a plan with the review gate on
+    let (user_id, plan_id, task_id) = board(&pool, "gate-skip").await;
+    set_gate(&pool, &plan_id, true).await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &worker.id, 600)
+        .await
+        .unwrap();
+    // When the worker skips the task
+    let err = coordination::transition_claimed_task(
+        &pool, &user_id, &plan_id, &task_id, &worker.id, "skipped", None, "s1",
+    )
+    .await
+    .unwrap_err();
+    // Then it is rejected
+    assert!(matches!(err, fubbik_core::error::AppError::Validation(_)));
+}
+
+#[sqlx::test]
+async fn escalations_skip_completed_plans_and_stats_skip_reserved_words(pool: sqlx::PgPool) {
+    // Given a flagged question on a plan that is then completed, and an orchestrate-only run
+    let (user_id, plan_id, _) = board(&pool, "esc-done").await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &boss.id,
+        None,
+        serde_json::json!({"escalate": true}),
+        "q-done",
+    )
+    .await;
+    assert_eq!(
+        coordination::list_escalations(&pool, &user_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    sqlx::query("UPDATE plan SET status = 'completed' WHERE id = $1")
+        .bind(&plan_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Then it no longer escalates
+    assert!(
+        coordination::list_escalations(&pool, &user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // And the orchestrate run is not a stats profile
+    let stats = coordination::profile_stats(&pool, &user_id).await.unwrap();
+    assert!(stats.iter().all(|s| s.profile != "orchestrate"));
 }

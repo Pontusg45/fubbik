@@ -72,7 +72,7 @@ ack_board(planId, runId, throughSequence=cursor, status=finished)
 - **Assigned work.** A task with `assignedRunId` can only be claimed by that run (409 `task is assigned to run X`); one with
   `agentProfile` only by runs whose `capabilities` include that profile (409 `task needs agent profile P`). Join with your profile
   name in `capabilities`. `claim_next_task` returns tasks assigned to you first.
-- **`paths`.** A task may list the files it touches. `claim_next_task` skips a task whose `paths` overlap a task that is claimed or
+- **`paths`.** A task may list the files it touches. `claim_next_task` skips, and `claim_task` rejects (409 `task overlaps paths of task X`), a task whose `paths` overlap a task that is claimed or
   in `review`; it becomes claimable when that one is done. Stay inside your task's `paths`.
 - **Review.** On a plan with `metadata.reviewGate`, a worker cannot set `done`: use `update_board_task status=review` (this releases
   your claim) and stop. A reviewer then approves it, or returns it as `pending` assigned to you with a `task_review` decision entry
@@ -116,7 +116,7 @@ loop above; the orchestrator never implements tasks itself.
    batches of 3-4 tasks, then review them. `stop_task_session` kills a session, marks its run abandoned and releases the claim.
 6. **Loop** on `read_board(format="rollup", afterSequence=cursor, waitSeconds=45)`: it blocks until something new happens after
    `cursor`, then returns one line per task (status, assignee, heartbeat, lease) plus open questions, ready and unassigned tasks,
-   and abandoned assignees. The last line is `cursor: N`; pass N as `afterSequence` next time (start with 0), otherwise the
+   and assignees whose run is no longer active. The last line is `cursor: N`; pass N as `afterSequence` next time (start with 0), otherwise the
    call returns immediately.
 7. **Review** each task in `review`: read the diff and the worker's note, then `review_task(verdict=approve)` (marks it `done`,
    unblocks dependents) or `changes_requested` with a `note` holding the feedback (back to `pending`, assigned to the same worker). At most one
@@ -126,8 +126,9 @@ loop above; the orchestrator never implements tasks itself.
    `question` entry with `metadata.escalate = true`: it appears under "needs you" on the desktop Today list, and the user's answer arrives
    as an `answer` entry. Unanswered directed questions escalate by themselves after 15 minutes, or at once if the recipient is
    abandoned.
-9. **Reassign** tasks whose assignee run is `abandoned` (the rollup lists them): `assign_task` with a new profile or run, or
-   `assigneeRunId=null`.
+9. **Reassign** tasks whose assignee run is no longer `active` (finished or abandoned; the rollup lists them under "Assignee inactive"): `assign_task` with a new profile or run, or
+   `assigneeRunId=null`. After `changes_requested` the task stays assigned to the worker's run; once that run is no longer active you may
+   re-dispatch with `start_task_session` or reassign with `assign_task`.
 10. **Finish** when every task is done/skipped: `ack_board status=finished` (optionally with `outcome`).
 
 ## Messages

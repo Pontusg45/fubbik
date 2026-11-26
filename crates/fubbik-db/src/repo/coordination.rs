@@ -26,13 +26,13 @@ pub const TASK_STATUSES: [&str; 6] = [
 ];
 
 /// Whether run `{caller}` may claim task `t`: it is the assignee, or the task
-/// is unassigned (or assigned to an abandoned run) and the task's profile, if
+/// is unassigned (or assigned to a run that is no longer active) and the task's profile, if
 /// any, is among the caller's capabilities. Config is deliberately not
 /// consulted: a profile removed from `fubbik.toml` stays claimable by runs
 /// that carry it. `{caller}` is replaced with a bind placeholder.
 const ELIGIBLE_SQL: &str = r#"((t.assigned_run_id IS NOT NULL AND t.assigned_run_id = {caller})
     OR ((t.assigned_run_id IS NULL
-         OR EXISTS (SELECT 1 FROM agent_run ar WHERE ar.id = t.assigned_run_id AND ar.status = 'abandoned'))
+         OR EXISTS (SELECT 1 FROM agent_run ar WHERE ar.id = t.assigned_run_id AND ar.status <> 'active'))
         AND (t.agent_profile IS NULL
              OR EXISTS (SELECT 1 FROM agent_run cr WHERE cr.id = {caller} AND jsonb_exists(cr.capabilities, t.agent_profile)))))"#;
 
@@ -641,6 +641,7 @@ pub async fn profile_stats(pool: &PgPool, user_id: &str) -> AppResult<Vec<Profil
                           FILTER (WHERE jsonb_typeof(r.metadata->'outcome'->'tokensIn') = 'number' OR jsonb_typeof(r.metadata->'outcome'->'tokensOut') = 'number'))::float8 AS avg_tokens
                FROM agent_run r JOIN plan p ON p.id = r.plan_id
                WHERE p.user_id = $1
+                 AND COALESCE(r.metadata->'outcome'->>'profile', r.capabilities->>0) NOT IN ('orchestrate', 'review')
                GROUP BY 1
            ), verdicts AS (
                SELECT e.metadata->>'profile' AS profile,
@@ -712,19 +713,55 @@ pub async fn claim_task(
            RETURNING task_id, plan_id, agent_run_id, claimed_at, lease_expires_at, updated_at, false AS expired"#,
         eligible = eligible_sql("$4")
     );
+    let mut tx = pool.begin().await?;
+    // Same per-plan lock as claim_next_task so the overlap guard cannot race.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('fubbik:claim_next:' || $1))")
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+    let already_mine: Option<String> = sqlx::query_scalar(
+        "SELECT agent_run_id FROM plan_task_claim WHERE task_id = $1 AND lease_expires_at > now()",
+    )
+    .bind(task_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let row = sqlx::query_as::<_, TaskClaim>(&claim_sql)
         .bind(user_id)
         .bind(plan_id)
         .bind(task_id)
         .bind(run_id)
         .bind(lease_seconds as f64)
-        .fetch_optional(pool)
+        .fetch_optional(&mut *tx)
         .await?;
     if let Some(claim) = row {
+        if already_mine.as_deref() != Some(run_id) {
+            let mine: Vec<String> = sqlx::query_scalar("SELECT paths FROM plan_task WHERE id = $1")
+                .bind(task_id)
+                .fetch_one(&mut *tx)
+                .await?;
+            let others: Vec<(String, Vec<String>)> = sqlx::query_as(
+                r#"SELECT t.title, t.paths FROM plan_task t
+                   LEFT JOIN plan_task_claim c ON c.task_id = t.id
+                   WHERE t.plan_id = $1 AND t.id <> $2
+                     AND ((c.task_id IS NOT NULL AND c.lease_expires_at > now()) OR t.status = 'review')"#,
+            )
+            .bind(plan_id)
+            .bind(task_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            if let Some((title, _)) = others.iter().find(|(_, p)| overlaps(&mine, p)) {
+                tx.rollback().await?;
+                return Err(AppError::Conflict(format!(
+                    "task overlaps paths of task {title} (in progress)"
+                )));
+            }
+        }
+        tx.commit().await?;
         touch_run(pool, plan_id, run_id).await;
         board_events::notify(pool, plan_id).await;
         return Ok(claim);
     }
+    tx.rollback().await?;
     if find_run(pool, user_id, plan_id, run_id).await?.is_none() {
         return Err(AppError::NotFound("Agent run".into()));
     }
@@ -767,10 +804,10 @@ pub async fn claim_task(
         return Err(AppError::Conflict(
             match (assigned_run_id, agent_profile.clone()) {
                 (Some(assignee), _) if assignee != run_id => {
-                    // Either held by a live assignee, or (abandoned assignee) the
+                    // Either held by a live assignee, or (inactive assignee) the
                     // profile requirement is what failed.
                     let abandoned: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1 FROM agent_run WHERE id = $1 AND status = 'abandoned')",
+                    "SELECT EXISTS (SELECT 1 FROM agent_run WHERE id = $1 AND status <> 'active')",
                 )
                 .bind(&assignee)
                 .fetch_one(pool)
@@ -1010,7 +1047,7 @@ pub async fn transition_claimed_task(
 
     // The review gate applies to worker transitions only; the owner via the
     // plans API / web UI may always set done.
-    if status == "done" {
+    if status == "done" || status == "skipped" {
         let gated: bool = sqlx::query_scalar(
             "SELECT metadata @> '{\"reviewGate\":true}'::jsonb FROM plan WHERE id=$1",
         )
@@ -1255,28 +1292,32 @@ pub async fn review_task(
         });
 
     let mut tx = pool.begin().await?;
-    let locked: Option<Json<serde_json::Value>> = sqlx::query_scalar(
-        "SELECT t.metadata FROM plan_task t JOIN plan p ON p.id=t.plan_id AND p.user_id=$1 WHERE t.id=$2 AND t.plan_id=$3 FOR UPDATE OF t",
+    let locked: Option<(Json<serde_json::Value>, Option<String>)> = sqlx::query_as(
+        "SELECT t.metadata, t.agent_profile FROM plan_task t JOIN plan p ON p.id=t.plan_id AND p.user_id=$1 WHERE t.id=$2 AND t.plan_id=$3 FOR UPDATE OF t",
     )
     .bind(user_id)
     .bind(task_id)
     .bind(plan_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(Json(task_metadata)) = locked else {
+    let Some((Json(task_metadata), task_profile)) = locked else {
         return Err(AppError::NotFound("Plan task".into()));
     };
-    let worker_run_id = task_metadata
+    let claimed_worker_id = task_metadata
         .get("lastWorkerRunId")
         .and_then(|v| v.as_str())
         .map(str::to_owned);
-    let worker = match &worker_run_id {
+    let worker = match &claimed_worker_id {
         Some(id) => find_run(pool, user_id, plan_id, id).await?,
         None => None,
     };
-    let profile = worker
-        .as_ref()
-        .and_then(|w| w.capabilities.0.first().cloned());
+    // Only a run that exists in this plan counts as the worker.
+    let worker_run_id = worker.as_ref().map(|w| w.id.clone());
+    let profile = task_profile.or_else(|| {
+        worker
+            .as_ref()
+            .and_then(|w| w.capabilities.0.first().cloned())
+    });
     let metadata = serde_json::json!({
         "operation": "task_review",
         "taskId": task_id,
@@ -1745,6 +1786,7 @@ pub async fn list_escalations(pool: &PgPool, user_id: &str) -> AppResult<Vec<Esc
            JOIN plan p ON p.id = q.plan_id
            LEFT JOIN agent_run rr ON rr.id = q.recipient_run_id
            WHERE p.user_id = $1 AND q.kind = 'question'
+             AND p.status NOT IN ('completed', 'archived')
              AND NOT EXISTS (SELECT 1 FROM coordination_entry a
                               WHERE a.reply_to_id = q.id AND a.kind = 'answer')
              AND (q.metadata->>'escalate' = 'true'

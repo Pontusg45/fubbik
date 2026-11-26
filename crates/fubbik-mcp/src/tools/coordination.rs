@@ -173,7 +173,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "read_board",
             "Read persistent tasks, claims, agents, and journal changes",
             object(
-                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."},"format":{"type":"string","enum":["full","rollup"],"description":"rollup: one line per task (status, profile, assignee and heartbeat age, lease left, branch, open questions) plus ready/in-review/abandoned lists, for an orchestrator. Always reads the whole journal; afterSequence only sets what waitSeconds blocks on (pass the returned `cursor:` line). Ignores limit. Default full."}}),
+                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."},"format":{"type":"string","enum":["full","rollup"],"description":"rollup: one line per task (status, profile, assignee and heartbeat age, lease left, branch, open questions) plus ready/in-review/inactive-assignee lists, for an orchestrator. Always reads the whole journal; afterSequence only sets what waitSeconds blocks on (pass the returned `cursor:` line). Ignores limit. Default full."}}),
                 &["planId"],
             ),
         ),
@@ -470,8 +470,8 @@ fn format_rollup_at(board: &Value, now: chrono::DateTime<chrono::Utc>) -> String
         if status == "review" {
             review.push(title.clone());
         }
-        if !matches!(status.as_str(), "done" | "skipped")
-            && assignee.is_some_and(|run| string(run, "status") == "abandoned")
+        if !matches!(status.as_str(), "done" | "skipped" | "review")
+            && assignee.is_some_and(|run| string(run, "status") != "active")
         {
             abandoned.push(title);
         }
@@ -482,7 +482,7 @@ fn format_rollup_at(board: &Value, now: chrono::DateTime<chrono::Utc>) -> String
     let footer = [
         ("Ready & unassigned", ready),
         ("In review", review),
-        ("Assignee abandoned", abandoned),
+        ("Assignee inactive", abandoned),
     ];
     let mut first = true;
     for (label, titles) in footer {
@@ -775,7 +775,7 @@ mod tests {
             "",
             "Ready & unassigned: Port CLI",
             "In review: Write docs",
-            "Assignee abandoned: Fix tests",
+            "Assignee inactive: Fix tests",
         ]
         .join("\n");
         assert_eq!(text, expected);

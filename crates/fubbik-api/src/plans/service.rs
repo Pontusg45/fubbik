@@ -667,6 +667,20 @@ pub async fn create_task(
     Ok(task)
 }
 
+/// 400 when `name` is set but not a configured agent profile. The reserved
+/// `human` profile is always accepted (it is never launched).
+pub(crate) fn validate_agent_profile(
+    profiles: &fubbik_config::AgentProfiles,
+    name: Option<&str>,
+) -> AppResult<()> {
+    match name {
+        Some(n) if n != "human" && profiles.get(n).is_none() => {
+            Err(AppError::Validation(format!("unknown agent profile: {n}")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Mirrors Node's `PATCH /plans/:id/tasks/:taskId` (`tasks.ts:99-146`).
 ///
 /// **This is where divergence #12's fix is wired in.** Node applies the
@@ -688,19 +702,6 @@ pub async fn create_task(
 /// Activity action is `"status_changed"` if `status` was in the body, else
 /// `"updated"` — matching Node's `ctx.body.status !== undefined ?
 /// "status_changed" : "updated"` (`tasks.ts:128`).
-/// 400 when `name` is set but not a configured agent profile.
-pub(crate) fn validate_agent_profile(
-    profiles: &fubbik_config::AgentProfiles,
-    name: Option<&str>,
-) -> AppResult<()> {
-    match name {
-        Some(n) if profiles.get(n).is_none() => {
-            Err(AppError::Validation(format!("unknown agent profile: {n}")))
-        }
-        _ => Ok(()),
-    }
-}
-
 pub async fn update_task(
     pool: &PgPool,
     profiles: &fubbik_config::AgentProfiles,
@@ -928,5 +929,18 @@ pub async fn remove_task_link(
         Ok(())
     } else {
         Err(AppError::NotFound("PlanTaskExternalLink".into()))
+    }
+}
+
+#[cfg(test)]
+mod agent_profile_tests {
+    use super::validate_agent_profile;
+
+    #[test]
+    fn human_is_always_assignable_but_unknown_profiles_are_not() {
+        let profiles = fubbik_config::AgentProfiles::default();
+        assert!(validate_agent_profile(&profiles, Some("human")).is_ok());
+        assert!(validate_agent_profile(&profiles, None).is_ok());
+        assert!(validate_agent_profile(&profiles, Some("ghost")).is_err());
     }
 }
