@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CheckCircle, Circle, Clock, SkipForward, Ban } from "lucide-react";
+import { CheckCircle, Circle, Clock, SkipForward, Ban, Eye } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
@@ -10,6 +10,7 @@ import { unwrapEden } from "@/utils/eden";
 const STEP_STATUS_ICON: Record<string, React.ReactNode> = {
     done: <CheckCircle className="size-3.5 text-emerald-500" />,
     in_progress: <Clock className="size-3.5 text-blue-500" />,
+    review: <Eye className="size-3.5 text-violet-500" />,
     pending: <Circle className="text-muted-foreground size-3.5" />,
     skipped: <SkipForward className="text-muted-foreground size-3.5" />,
     blocked: <Ban className="size-3.5 text-red-500" />

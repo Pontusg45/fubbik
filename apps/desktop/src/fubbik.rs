@@ -45,6 +45,8 @@ pub struct Task {
     pub link: TaskLink,
     /// The task's `metadata`, raw JSON, so a write can merge into it.
     pub metadata_raw: Option<String>,
+    /// The agent profile the task is assigned to, when one is set.
+    pub agent_profile: Option<String>,
 }
 
 /// `metadata.fubbikDesktop`: where a task's work happens, so a merge into
@@ -958,6 +960,7 @@ fn parse_task(task: &Value) -> Option<Task> {
             .get("metadata")
             .filter(|m| m.is_object())
             .map(|m| m.to_string()),
+        agent_profile: opt(task, "agentProfile"),
     })
 }
 

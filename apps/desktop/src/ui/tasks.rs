@@ -435,9 +435,7 @@ impl Workspace {
             };
             for plan in &knowledge.plan_details {
                 let target = merged_task_status(plan.review_gate);
-                for task in plan.tasks.iter().filter(|t| {
-                    !matches!(t.status.as_str(), "done" | "skipped") && t.status != target
-                }) {
+                for task in plan.tasks.iter().filter(|t| closable(t, target)) {
                     if let (Some(branch), Some(base)) = (&task.link.branch, &task.link.base_commit)
                     {
                         candidates.push((
@@ -464,10 +462,9 @@ impl Workspace {
                 if !worktree::task_merged(&path, &branch, &base, &main) {
                     continue;
                 }
-                if client.set_task_status(&plan, &task.id, target).is_err() {
-                    continue;
-                }
-                // Best effort: lets the orchestrator rollup show "merged".
+                // The link first: the status change makes the server record
+                // the worker run in the task's metadata, which a metadata
+                // write after it (from our stale copy) would clobber.
                 let _ = client.set_task_link(
                     &plan,
                     &task,
@@ -476,6 +473,9 @@ impl Workspace {
                         ..task.link.clone()
                     },
                 );
+                if client.set_task_status(&plan, &task.id, target).is_err() {
+                    continue;
+                }
                 // `git worktree remove` refuses a dirty tree: nothing is lost.
                 let removed = task.link.worktree.as_deref().is_some_and(|w| {
                     Path::new(w).is_dir() && worktree::remove(&path, Path::new(w)).is_ok()
@@ -518,6 +518,15 @@ impl Workspace {
     }
 }
 
+/// Whether a task is still waiting to be closed by a merge. A link already
+/// marked merged means it was closed before: a task sent back for changes
+/// stays where the reviewer put it.
+fn closable(task: &Task, target: &str) -> bool {
+    !matches!(task.status.as_str(), "done" | "skipped")
+        && task.status != target
+        && !task.link.merged
+}
+
 /// The status a task gets when its branch lands on main: `review` when the
 /// plan has a review gate (only the orchestrator or a reviewer closes it),
 /// else `done`.
@@ -527,7 +536,19 @@ fn merged_task_status(review_gate: bool) -> &'static str {
 
 #[cfg(test)]
 mod merged_status_tests {
-    use super::merged_task_status;
+    use super::{closable, merged_task_status};
+    use crate::fubbik::Task;
+
+    #[test]
+    fn merged_link_is_not_closed_again() {
+        let mut task = Task {
+            status: "in_progress".into(),
+            ..Default::default()
+        };
+        assert!(closable(&task, "review"));
+        task.link.merged = true;
+        assert!(!closable(&task, "review"));
+    }
 
     #[test]
     fn merged_task_goes_to_review_only_when_gated() {

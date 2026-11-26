@@ -131,7 +131,7 @@ pub fn build_prompt(a: &Assignment) -> String {
             "\nStart by reading the relevant code, then propose a short plan before changing anything.\n",
         ),
         Mode::Dispatched { parent_run_id } => prompt.push_str(&format!(
-            "\nWork until every acceptance criterion holds; do not wait for approval. Ask questions with write_board_entry(kind=question, recipientRunId={parent_run_id}) and keep working on something else while you wait (read_board with waitSeconds). When finished, write a handoff entry (what changed, where, how you verified it) and move the task to review (or done if the plan has no review gate) with update_board_task.\n"
+            "\nWork until every acceptance criterion holds; do not wait for approval. Ask questions with write_board_entry(kind=question, recipientRunId={parent_run_id}) and keep working on something else while you wait (read_board with waitSeconds). When finished, write a handoff entry (what changed, where, how you verified it) and move the task to review (or done if the plan has no review gate) with update_board_task, then finish: acknowledge your run as finished with ack_board. If changes are requested, the orchestrator will re-dispatch you.\n"
         )),
     }
     prompt
@@ -173,7 +173,8 @@ pub fn start(
         repo.to_path_buf()
     };
     let session_id = uuid_v4();
-    let handle = format!("claude-{}", &session_id[..8]);
+    let profile_name = opts.profile.as_ref().map_or("claude", |p| p.name.as_str());
+    let handle = format!("{profile_name}-{}", &session_id[..8]);
     let metadata = json!({
         "source": "fubbik-desktop",
         "sessionId": session_id,
@@ -184,7 +185,13 @@ pub fn start(
         Mode::Interactive => None,
         Mode::Dispatched { parent_run_id } => Some(parent_run_id.as_str()),
     };
-    let capabilities: Vec<String> = opts.profile.iter().map(|p| p.name.clone()).collect();
+    // The run joins with the profile's name so the server accepts a task
+    // assigned to that profile; interactive starts fall back to the task's.
+    let capabilities: Vec<String> = match (&opts.profile, &task.agent_profile) {
+        (Some(p), _) => vec![p.name.clone()],
+        (None, Some(name)) => vec![name.clone()],
+        (None, None) => Vec::new(),
+    };
     let run_id = client
         .join_run(
             &plan.id,
@@ -365,7 +372,7 @@ mod tests {
         assert!(prompt.contains("recipientRunId=parent-1"));
         assert!(prompt.contains("handoff"));
         assert!(prompt.ends_with(
-            "and move the task to review (or done if the plan has no review gate) with update_board_task.\n"
+            "and move the task to review (or done if the plan has no review gate) with update_board_task, then finish: acknowledge your run as finished with ack_board. If changes are requested, the orchestrator will re-dispatch you.\n"
         ));
         assert!(!prompt.contains("propose a short plan"));
     }

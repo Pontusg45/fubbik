@@ -17,6 +17,7 @@ pub fn task_color(status: &str) -> Hsla {
     match status {
         "done" => theme::status(Status::Running),
         "in_progress" => theme::accent(),
+        "review" => theme::status(Status::External),
         "blocked" => theme::status(Status::Degraded),
         "skipped" => theme::status(Status::Stopped),
         _ => theme::text_muted(),
@@ -24,9 +25,10 @@ pub fn task_color(status: &str) -> Hsla {
 }
 
 /// Columns, left to right, and the statuses each one shows.
-pub(super) const COLUMNS: [(&str, &[&str]); 4] = [
+pub(super) const COLUMNS: [(&str, &[&str]); 5] = [
     ("Pending", &["pending"]),
     ("In progress", &["in_progress"]),
+    ("Review", &["review"]),
     ("Blocked", &["blocked"]),
     ("Done", &["done", "skipped"]),
 ];
@@ -36,6 +38,7 @@ pub fn neighbours(status: &str) -> (Option<&'static str>, Option<&'static str>) 
     match status {
         "pending" => (None, Some("in_progress")),
         "in_progress" => (Some("pending"), Some("done")),
+        "review" => (Some("in_progress"), Some("done")),
         "blocked" => (Some("pending"), Some("in_progress")),
         "done" | "skipped" => (Some("in_progress"), None),
         _ => (None, None),
@@ -599,7 +602,7 @@ mod tests {
     #[test]
     fn neighbours_walk_the_board() {
         // Given
-        let statuses = ["pending", "in_progress", "done"];
+        let statuses = ["pending", "in_progress", "done", "review"];
 
         // When
         let moves: Vec<_> = statuses.iter().map(|s| neighbours(s)).collect();
@@ -608,5 +611,7 @@ mod tests {
         assert_eq!(moves[0], (None, Some("in_progress")));
         assert_eq!(moves[1], (Some("pending"), Some("done")));
         assert_eq!(moves[2], (Some("in_progress"), None));
+        assert_eq!(moves[3], (Some("in_progress"), Some("done")));
+        assert!(COLUMNS.iter().any(|(_, s)| s.contains(&"review")));
     }
 }

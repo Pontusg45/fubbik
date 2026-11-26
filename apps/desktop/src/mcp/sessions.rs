@@ -45,6 +45,8 @@ pub trait Backend {
     fn kill(&self, name: &str) -> Result<(), String>;
     fn release_task(&self, plan_id: &str, task_id: &str, run_id: &str) -> Result<(), String>;
     fn ack_run(&self, plan_id: &str, run_id: &str, status: &str) -> Result<(), String>;
+    /// Move an in-progress task back to `pending`.
+    fn reset_task(&self, plan_id: &str, task_id: &str) -> Result<(), String>;
     fn attach_command(&self, name: &str) -> String;
 }
 
@@ -59,10 +61,6 @@ pub fn start(backend: &dyn Backend, repos: &[Value], args: &Value) -> Result<Val
     if !backend.capabilities()?.iter().any(|f| f == "coordination") {
         return Err("the coordination feature is off on this fubbik server".into());
     }
-    let profile_name = arg("profile").unwrap_or(BUILTIN_PROFILE);
-    if profile_name == "human" {
-        return Err("profile \"human\" is the user; it cannot be launched".into());
-    }
     let repo = super::find_repo(repos, arg("repo").ok_or("repo is required")?)?;
     let repo_path = PathBuf::from(repo["path"].as_str().unwrap_or_default());
     let plan_id = arg("planId").ok_or("planId is required")?;
@@ -73,15 +71,40 @@ pub fn start(backend: &dyn Backend, repos: &[Value], args: &Value) -> Result<Val
         .and_then(Value::as_bool)
         .unwrap_or(true);
 
+    let plan = backend.plan_detail(plan_id)?;
+    let task = plan
+        .tasks
+        .iter()
+        .find(|t| t.id == task_id)
+        .ok_or_else(|| format!("no task {task_id} in plan {plan_id}"))?;
+    // The argument, else the task's own profile, else the built-in claude.
+    let profile_name = arg("profile")
+        .or(task.agent_profile.as_deref())
+        .unwrap_or(BUILTIN_PROFILE)
+        .to_string();
+    let profile_name = profile_name.as_str();
+    if profile_name == "human" {
+        return Err("profile \"human\" is the user; humans are not dispatched".into());
+    }
     let profiles = backend.profiles()?;
     let found = profiles.into_iter().find(|p| p.name == profile_name);
-    let (profile, max_parallel) = match (arg("profile"), found) {
-        (Some(_), Some(p)) => {
+    let explicit = arg("profile").is_some() || task.agent_profile.is_some();
+    // Always pass a profile so the run joins with its name as a capability.
+    let (profile, max_parallel) = match found {
+        Some(p) => {
             let max = p.max_parallel;
-            (Some(p), max)
+            (p, max)
         }
-        (Some(p), None) => return Err(format!("unknown agent profile: {p}")),
-        (None, found) => (None, found.map_or(DEFAULT_MAX_PARALLEL, |p| p.max_parallel)),
+        None if profile_name == BUILTIN_PROFILE => (
+            AgentProfileView {
+                name: BUILTIN_PROFILE.into(),
+                command: "claude --session-id {session_id} \"$(cat '{prompt_file}')\"".into(),
+                max_parallel: DEFAULT_MAX_PARALLEL,
+            },
+            DEFAULT_MAX_PARALLEL,
+        ),
+        None if explicit => return Err(format!("unknown agent profile: {profile_name}")),
+        None => unreachable!("only the built-in profile is implicit"),
     };
 
     let prefix = format!("agent-{profile_name}-");
@@ -104,12 +127,6 @@ pub fn start(backend: &dyn Backend, repos: &[Value], args: &Value) -> Result<Val
         ));
     }
 
-    let plan = backend.plan_detail(plan_id)?;
-    let task = plan
-        .tasks
-        .iter()
-        .find(|t| t.id == task_id)
-        .ok_or_else(|| format!("no task {task_id} in plan {plan_id}"))?;
     let started = backend.start(
         &repo_path,
         &plan,
@@ -119,7 +136,7 @@ pub fn start(backend: &dyn Backend, repos: &[Value], args: &Value) -> Result<Val
             mode: Mode::Dispatched {
                 parent_run_id: parent_run_id.to_string(),
             },
-            profile,
+            profile: Some(profile),
         },
     )?;
 
@@ -172,6 +189,15 @@ pub fn stop(backend: &dyn Backend, args: &Value) -> Result<Value, String> {
     {
         let _ = backend.ack_run(&plan_id, &run, "abandoned");
         released = backend.release_task(&plan_id, &task_id, &run).is_ok();
+        // Release leaves the status alone: put an unfinished task back.
+        if let Ok(plan) = backend.plan_detail(&plan_id)
+            && plan
+                .tasks
+                .iter()
+                .any(|t| t.id == task_id && t.status == "in_progress")
+        {
+            let _ = backend.reset_task(&plan_id, &task_id);
+        }
     }
     Ok(json!({ "stopped": name, "claimReleased": released }))
 }
@@ -283,6 +309,10 @@ impl Backend for Live {
         Self::client().ack_run(plan_id, run_id, status)
     }
 
+    fn reset_task(&self, plan_id: &str, task_id: &str) -> Result<(), String> {
+        Self::client().set_task_status(plan_id, task_id, "pending")
+    }
+
     fn attach_command(&self, name: &str) -> String {
         crate::tmux_runs::attach_command(name)
     }
@@ -302,6 +332,8 @@ mod tests {
         free: Option<u64>,
         launch_error: Option<String>,
         calls: RefCell<Vec<String>>,
+        task_status: String,
+        task_profile: Option<String>,
     }
 
     impl Stub {
@@ -318,6 +350,8 @@ mod tests {
                 free: Some(8 * 1024 * 1024 * 1024),
                 launch_error: None,
                 calls: RefCell::new(vec![]),
+                task_status: "in_progress".into(),
+                task_profile: None,
             }
         }
         fn called(&self) -> Vec<String> {
@@ -342,6 +376,8 @@ mod tests {
                 tasks: vec![Task {
                     id: "t1".into(),
                     title: "Do it".into(),
+                    status: self.task_status.clone(),
+                    agent_profile: self.task_profile.clone(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -360,9 +396,11 @@ mod tests {
             _: &Task,
             opts: &StartOptions,
         ) -> Result<Started, String> {
-            self.calls
-                .borrow_mut()
-                .push(format!("start {:?}", opts.mode));
+            self.calls.borrow_mut().push(format!(
+                "start {:?} {}",
+                opts.mode,
+                opts.profile.as_ref().map_or("-", |p| p.name.as_str())
+            ));
             Ok(Started {
                 cwd: PathBuf::from("/wt"),
                 command: "claude".into(),
@@ -393,6 +431,10 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(format!("ack {p} {r} {status}"));
+            Ok(())
+        }
+        fn reset_task(&self, p: &str, t: &str) -> Result<(), String> {
+            self.calls.borrow_mut().push(format!("reset {p} {t}"));
             Ok(())
         }
         fn attach_command(&self, name: &str) -> String {
@@ -444,7 +486,31 @@ mod tests {
     #[test]
     fn start_refused_for_human_profile() {
         let err = start(&Stub::new(), &repos(), &args("human")).unwrap_err();
-        assert_eq!(err, "profile \"human\" is the user; it cannot be launched");
+        assert!(err.contains("humans are not dispatched"), "{err}");
+        let stub = Stub {
+            task_profile: Some("human".into()),
+            ..Stub::new()
+        };
+        let mut a = args("x");
+        a.as_object_mut().unwrap().remove("profile");
+        let err = start(&stub, &repos(), &a).unwrap_err();
+        assert!(err.contains("humans are not dispatched"), "{err}");
+        assert!(stub.called().is_empty());
+    }
+
+    #[test]
+    fn start_uses_task_profile_then_builtin_claude() {
+        let mut a = args("x");
+        a.as_object_mut().unwrap().remove("profile");
+        let stub = Stub {
+            task_profile: Some("sonnet".into()),
+            ..Stub::new()
+        };
+        start(&stub, &repos(), &a).unwrap();
+        assert!(stub.called()[0].ends_with("sonnet"), "{:?}", stub.called());
+        let stub = Stub::new();
+        start(&stub, &repos(), &a).unwrap();
+        assert!(stub.called()[0].ends_with("claude"), "{:?}", stub.called());
     }
 
     #[test]
@@ -543,8 +609,24 @@ mod tests {
             vec![
                 "kill agent-sonnet-abcdef12",
                 "ack p1 run-1 abandoned",
-                "release p1 t1 run-1"
+                "release p1 t1 run-1",
+                "reset p1 t1"
             ]
         );
+    }
+
+    #[test]
+    fn stop_leaves_a_task_that_moved_on() {
+        let stub = Stub {
+            sessions: vec!["agent-sonnet-abcdef12".into()],
+            task_status: "review".into(),
+            ..Stub::new()
+        };
+        stop(
+            &stub,
+            &json!({ "sessionId": "abcdef12-0000-4000-8000-000000000000" }),
+        )
+        .unwrap();
+        assert!(!stub.called().iter().any(|c| c.starts_with("reset")));
     }
 }
