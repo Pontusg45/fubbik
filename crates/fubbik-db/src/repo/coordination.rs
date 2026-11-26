@@ -936,6 +936,8 @@ pub async fn transition_claimed_task(
         ));
     }
 
+    // The review gate applies to worker transitions only; the owner via the
+    // plans API / web UI may always set done.
     if status == "done" {
         let gated: bool = sqlx::query_scalar(
             "SELECT metadata @> '{\"reviewGate\":true}'::jsonb FROM plan WHERE id=$1",
@@ -1224,6 +1226,12 @@ pub async fn review_task(
         return Ok((task, existing));
     }
 
+    let orchestrates = reviewer.capabilities.0.iter().any(|c| c == "orchestrate");
+    if worker_run_id.as_deref() == Some(reviewer_run_id) && !orchestrates {
+        return Err(AppError::Conflict(format!(
+            "run {reviewer_run_id} may not review its own work"
+        )));
+    }
     let is_reviewer = reviewer
         .capabilities
         .0
@@ -1382,6 +1390,11 @@ pub async fn claim_next_task(
         eligible = eligible_sql("$3")
     );
     let mut tx = pool.begin().await?;
+    // Serialise claim_next per plan so the overlap check below cannot race.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('fubbik:claim_next:' || $1))")
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
     let mut attempts = 0;
     let (task_id, claim) = loop {
         let candidates: Vec<(String, Vec<String>)> = sqlx::query_as(&candidate_sql)

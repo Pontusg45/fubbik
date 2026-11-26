@@ -1638,3 +1638,119 @@ async fn question_to_abandoned_run_escalates(pool: sqlx::PgPool) {
     assert_eq!(esc.len(), 1);
     assert_eq!(esc[0].entry.id, q.id);
 }
+
+#[sqlx::test]
+async fn concurrent_claim_next_never_double_claims_overlapping_tasks(pool: sqlx::PgPool) {
+    // Given two ready tasks touching the same files and two runs
+    let (user_id, plan_id, a) = board(&pool, "claim-overlap-race").await;
+    let b = task(&pool, &user_id, &plan_id, "B").await;
+    for id in [&a, &b] {
+        sqlx::query("UPDATE plan_task SET paths = ARRAY['crates/x/**'] WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let r1 = run(&pool, &user_id, &plan_id, "one").await;
+    let r2 = run(&pool, &user_id, &plan_id, "two").await;
+    // When both claim concurrently
+    let (left, right) = tokio::join!(
+        coordination::claim_next_task(&pool, &user_id, &plan_id, &r1.id, 600, None),
+        coordination::claim_next_task(&pool, &user_id, &plan_id, &r2.id, 600, None)
+    );
+    // Then exactly one gets a claim
+    let wins = [left.unwrap(), right.unwrap()]
+        .iter()
+        .filter(|r| r.is_some())
+        .count();
+    assert_eq!(wins, 1);
+}
+
+#[sqlx::test]
+async fn plain_update_to_review_drops_claim_and_records_worker(pool: sqlx::PgPool) {
+    // Given a task claimed by a worker
+    let (user_id, plan_id, task_id) = board(&pool, "plain-review").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    coordination::claim_task(&pool, &user_id, &plan_id, &task_id, &worker.id, 600)
+        .await
+        .unwrap();
+    // When the owner moves it to review through the plain update
+    let task = plan::update_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        None,
+        None,
+        None,
+        None,
+        Some("review"),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // Then the claim is gone and the worker is recorded
+    assert_eq!(task.status, "review");
+    assert_eq!(task.metadata.0["lastWorkerRunId"], worker.id.as_str());
+    let claims: i64 = sqlx::query_scalar("SELECT count(*) FROM plan_task_claim WHERE task_id=$1")
+        .bind(&task_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(claims, 0);
+    // And changes_requested assigns it back to that worker
+    let (task, _) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &boss.id,
+        coordination::Verdict::ChangesRequested,
+        None,
+        "pr1",
+    )
+    .await
+    .unwrap();
+    assert_eq!(task.assigned_run_id.as_deref(), Some(worker.id.as_str()));
+}
+
+#[sqlx::test]
+async fn orchestrator_may_review_own_work_but_plain_reviewer_may_not(pool: sqlx::PgPool) {
+    // Given a reviewer-capability run that also did the work
+    let (user_id, plan_id, task_id) = board(&pool, "self-review").await;
+    let me = run_with_caps(&pool, &user_id, &plan_id, "me", &["review"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &me).await;
+    // When it approves its own work it is refused
+    let err = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &task_id,
+        &me.id,
+        coordination::Verdict::Approve,
+        None,
+        "s1",
+    )
+    .await
+    .unwrap_err();
+    assert!(conflict_message(err).contains("its own work"));
+    // But an orchestrator may
+    let boss = run_with_caps(&pool, &user_id, &plan_id, "boss", &["orchestrate"]).await;
+    let other = task(&pool, &user_id, &plan_id, "Other").await;
+    worker_to_review(&pool, &user_id, &plan_id, &other, &boss).await;
+    let (task, _) = coordination::review_task(
+        &pool,
+        &user_id,
+        &plan_id,
+        &other,
+        &boss.id,
+        coordination::Verdict::Approve,
+        None,
+        "s2",
+    )
+    .await
+    .unwrap();
+    assert_eq!(task.status, "done");
+}

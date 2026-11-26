@@ -301,6 +301,18 @@ pub async fn update_task_with_assignment(
         || status.is_some();
 
     let row = if has_changes {
+        let mut tx = pool.begin().await?;
+        let prev_status: Option<String> = if status == Some("review") {
+            sqlx::query_scalar(
+                "SELECT status FROM plan_task WHERE id = $1 AND plan_id = $2 FOR UPDATE",
+            )
+            .bind(task_id)
+            .bind(plan_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            None
+        };
         let sql = format!(
             r#"UPDATE plan_task SET
                  title = COALESCE($4, title),
@@ -316,7 +328,7 @@ pub async fn update_task_with_assignment(
                  AND EXISTS (SELECT 1 FROM plan p WHERE p.id = $2 AND p.user_id = $3)
                RETURNING {TASK_COLUMNS}"#
         );
-        sqlx::query_as::<_, PlanTask>(&sql)
+        let row = sqlx::query_as::<_, PlanTask>(&sql)
             .bind(task_id)
             .bind(plan_id)
             .bind(user_id)
@@ -331,8 +343,30 @@ pub async fn update_task_with_assignment(
             .bind(profile_set)
             .bind(profile_val)
             .bind(paths)
-            .fetch_optional(pool)
-            .await?
+            .fetch_optional(&mut *tx)
+            .await?;
+        let mut row = row;
+        if row.is_some() && status == Some("review") && prev_status.as_deref() != Some("review") {
+            // Entering review through the plain API: hand the worker run to the
+            // reviewer (from the live claim) and drop the claim, or clear a stale
+            // lastWorkerRunId when no run held the task.
+            let claimed: Option<String> = sqlx::query_scalar(
+                "DELETE FROM plan_task_claim WHERE task_id = $1 RETURNING agent_run_id",
+            )
+            .bind(task_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let sql = format!(
+                "UPDATE plan_task SET metadata = CASE WHEN $2::text IS NULL THEN metadata - 'lastWorkerRunId' ELSE metadata || jsonb_build_object('lastWorkerRunId', $2::text) END WHERE id = $1 RETURNING {TASK_COLUMNS}"
+            );
+            row = sqlx::query_as::<_, PlanTask>(&sql)
+                .bind(task_id)
+                .bind(claimed)
+                .fetch_optional(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        row
     } else {
         find_task_by_id(pool, user_id, plan_id, task_id).await?
     };
