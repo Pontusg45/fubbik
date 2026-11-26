@@ -1,7 +1,7 @@
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry};
+use fubbik_db::repo::coordination::{AgentRun, CoordinationEntry, Escalation};
 
 use super::dto::{
     AckRunBody, ActiveBoardQuery, ActiveRunsResponse, AssignTaskBody, BoardQuery, BoardSnapshot,
@@ -151,10 +151,20 @@ pub async fn active_runs(
     ))
 }
 
+#[utoipa::path(get, path = "/api/board/escalations",
+    responses((status = 200, body = Vec<Escalation>)))]
+pub async fn escalations(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+) -> ApiResult<Json<Vec<Escalation>>> {
+    Ok(Json(service::escalations(&state.pool, &user.id).await?))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/plans/{planId}/board", get(read_board))
         .route("/api/board/active", get(active_runs))
+        .route("/api/board/escalations", get(escalations))
         .route("/api/plans/{planId}/board/claim-next", post(claim_next))
         .route("/api/plans/{planId}/board/runs", post(join_board))
         .route(

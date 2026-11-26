@@ -627,6 +627,33 @@ impl Workspace {
         }
     }
 
+    /// Sends the answer to the escalated question being answered.
+    pub(super) fn send_answer(&mut self, cx: &mut Context<Self>) {
+        let Some((plan_id, entry_id)) = self.answering.clone() else {
+            return;
+        };
+        let text = self.answer_field.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        let sent_entry = entry_id.clone();
+        // Cleared only once the board has it; a failed send keeps the text.
+        self.run_background_then(
+            cx,
+            "Answered",
+            move || client.answer(&plan_id, &entry_id, &text),
+            move |this, ok| {
+                if ok {
+                    this.answer_field.text.clear();
+                    this.answering = None;
+                    this.escalations.retain(|e| e.entry_id != sent_entry);
+                    this.today_cache.clear();
+                }
+            },
+        );
+    }
+
     /// Types the reply into the agent's pane and presses Enter.
     pub(super) fn send_reply(&mut self, cx: &mut Context<Self>) {
         let Some(pane) = self.reply_target.clone() else {

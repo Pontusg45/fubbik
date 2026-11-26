@@ -278,6 +278,11 @@ pub enum Command {
     DismissAlert(String),
     /// A tracker todo is done.
     CompleteNote(String),
+    /// Opens the answer box for an escalated agent question (plan, entry).
+    AnswerEscalation {
+        plan_id: String,
+        entry_id: String,
+    },
     /// `git fetch` now.
     Fetch(usize),
     /// Fast-forward to the upstream (never a rebase or merge).

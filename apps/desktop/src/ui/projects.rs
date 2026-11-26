@@ -368,7 +368,7 @@ impl Workspace {
             Tab::Tools => self.render_tools(cx),
             Tab::Deps => self.render_deps(cx),
             Tab::Settings => self.render_settings(window, cx).into_any_element(),
-            _ => self.render_today(cx),
+            _ => self.render_today(window, cx),
         };
         div()
             .flex()

@@ -267,6 +267,29 @@
         }
       }
     },
+    "/api/board/escalations": {
+      "get": {
+        "tags": [
+          "crate::coordination::routes"
+        ],
+        "operationId": "escalations",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Escalation"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/capabilities": {
       "get": {
         "tags": [
@@ -16224,6 +16247,30 @@
             }
           },
           "word": {
+            "type": "string"
+          }
+        }
+      },
+      "Escalation": {
+        "type": "object",
+        "required": [
+          "planId",
+          "planTitle",
+          "entry",
+          "ageSeconds"
+        ],
+        "properties": {
+          "ageSeconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/CoordinationEntry"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "planTitle": {
             "type": "string"
           }
         }

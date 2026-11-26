@@ -69,6 +69,17 @@ pub struct BoardEntry {
     pub created_at: String,
 }
 
+/// An agent question that needs the user (`GET /api/board/escalations`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Escalation {
+    pub plan_id: String,
+    pub plan_title: String,
+    pub entry_id: String,
+    pub author_run_id: String,
+    pub body: String,
+    pub age_seconds: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanDetail {
     pub id: String,
@@ -795,6 +806,30 @@ impl FubbikClient {
         opt(&run, "id").ok_or_else(|| "the board returned no run id".into())
     }
 
+    /// Unanswered agent questions that need the user, oldest first.
+    pub fn escalations(&self) -> Result<Vec<Escalation>, String> {
+        let body = self
+            .get_json("/api/board/escalations", &[])?
+            .unwrap_or(Value::Null);
+        Ok(parse_escalations(&body))
+    }
+
+    /// Answers an escalated question as the user's own `human` run.
+    pub fn answer(&self, plan_id: &str, entry_id: &str, body: &str) -> Result<(), String> {
+        let run_id = self.join_run(plan_id, "human", "human", json!({}), None, &[])?;
+        self.post(
+            &format!("/api/plans/{plan_id}/board/entries"),
+            json!({
+                "runId": run_id,
+                "kind": "answer",
+                "replyToId": entry_id,
+                "body": body,
+                "clientMutationId": crate::agent_task::uuid_v4(),
+            }),
+        )
+        .map(|_| ())
+    }
+
     pub fn plan_detail(&self, plan_id: &str) -> Result<PlanDetail, String> {
         self.get_json(&format!("/api/plans/{plan_id}"), &[])?
             .map(|v| parse_plan_detail(&v))
@@ -930,6 +965,21 @@ fn parse_plan_detail(value: &Value) -> PlanDetail {
             tasks
         },
     }
+}
+
+fn parse_escalations(value: &Value) -> Vec<Escalation> {
+    items(value, None)
+        .filter_map(|e| {
+            Some(Escalation {
+                plan_id: opt(e, "planId")?,
+                plan_title: s(e, "planTitle"),
+                entry_id: opt(&e["entry"], "id")?,
+                author_run_id: s(&e["entry"], "authorRunId"),
+                body: s(&e["entry"], "body"),
+                age_seconds: e["ageSeconds"].as_i64().unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 fn parse_board(value: &Value) -> Board {
@@ -1137,6 +1187,26 @@ pub(crate) mod test_server {
 mod tests {
     use super::test_server::fake_server;
     use super::*;
+
+    #[test]
+    fn parses_escalations() {
+        // Given
+        let value = json!([
+            {"planId": "p1", "planTitle": "Ship", "ageSeconds": 900,
+             "entry": {"id": "e1", "authorRunId": "r1", "body": "Which db?"}},
+            {"planId": "p1", "entry": {}}
+        ]);
+
+        // When
+        let escalations = parse_escalations(&value);
+
+        // Then
+        assert_eq!(escalations.len(), 1);
+        assert_eq!(escalations[0].entry_id, "e1");
+        assert_eq!(escalations[0].plan_title, "Ship");
+        assert_eq!(escalations[0].age_seconds, 900);
+        assert!(parse_escalations(&Value::Null).is_empty());
+    }
 
     #[test]
     fn parses_plan_rows() {

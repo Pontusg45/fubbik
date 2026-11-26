@@ -11,6 +11,14 @@ use crate::activity;
 use crate::model::Status;
 use crate::sessions::SessionState;
 
+/// "5 min", "2 h": how long an escalation has waited.
+fn human_age(seconds: i64) -> String {
+    match seconds {
+        s if s < 3600 => format!("{} min", (s / 60).max(1)),
+        s => format!("{} h", s / 3600),
+    }
+}
+
 fn section_order(section: Section) -> u8 {
     match section {
         Section::Needs => 0,
@@ -129,6 +137,26 @@ impl Workspace {
                     secondary: Vec::new(),
                 });
             }
+        }
+        // Agent questions nobody answered: the user decides.
+        for esc in &self.escalations {
+            let mut row = need(
+                "",
+                "asks".into(),
+                theme::hue(crate::theme::Hue::Orange),
+                esc.body.clone(),
+                "Answer",
+                Command::AnswerEscalation {
+                    plan_id: esc.plan_id.clone(),
+                    entry_id: esc.entry_id.clone(),
+                },
+            );
+            row.detail = Some(format!(
+                "{} · waiting {}",
+                esc.plan_title,
+                human_age(esc.age_seconds)
+            ));
+            rows.push(row);
         }
         for note in tracker.notes.iter().filter(|n| n.kind == "todo" && !n.done) {
             rows.push(TodayRow {
@@ -372,6 +400,7 @@ impl Workspace {
                 Some("repo") => 0,
                 Some("Error") => 1,
                 Some("Degraded") => 2,
+                Some("asks") => 3,
                 Some("failing") | Some("PR") | Some("watch") => 3,
                 Some("overlap") => 5,
                 Some("stale") => 6,
@@ -391,7 +420,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn render_today(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_today(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.today_view_rows();
         let mut sections: [Vec<AnyElement>; 3] = Default::default();
         for (index, r) in rows.iter().enumerate() {
@@ -437,6 +466,22 @@ impl Workspace {
             };
             sections[slot].push(line.into_any_element());
         }
+        let answer_box = self.answering.is_some().then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().child(self.field(
+                    Field::Answer,
+                    "Click, type the answer — enter sends, esc cancels",
+                    window,
+                    cx,
+                )))
+                .child(
+                    button("today-answer-send", "Send")
+                        .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx))),
+                )
+        });
         let queued = self.launch_queue.len();
         let [needs, flight, next] = sections;
         div()
@@ -472,6 +517,7 @@ impl Workspace {
             )
             .children(self.today_caveat().map(super::widgets::loading))
             .child(self.today_filters(cx))
+            .children(answer_box)
             .child(section_or(
                 format!("Needs you ({})", needs.len()),
                 needs,

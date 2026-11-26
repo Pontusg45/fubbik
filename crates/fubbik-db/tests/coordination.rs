@@ -1424,3 +1424,181 @@ async fn review_requires_reviewer_capability(pool: sqlx::PgPool) {
     .unwrap();
     assert_eq!(task.status, "done");
 }
+
+async fn ask(
+    pool: &sqlx::PgPool,
+    user_id: &str,
+    plan_id: &str,
+    author: &str,
+    recipient: Option<&str>,
+    metadata: serde_json::Value,
+    key: &str,
+) -> coordination::CoordinationEntry {
+    coordination::append_entry(
+        pool,
+        user_id,
+        plan_id,
+        coordination::NewEntry {
+            task_id: None,
+            author_run_id: author.into(),
+            recipient_run_id: recipient.map(String::from),
+            reply_to_id: None,
+            kind: "question".into(),
+            body: "Which db?".into(),
+            metadata,
+            client_mutation_id: key.into(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+async fn backdate(pool: &sqlx::PgPool, entry_id: &str, minutes: i32) {
+    sqlx::query(
+        "UPDATE coordination_entry SET created_at = now() - make_interval(mins => $2) WHERE id = $1",
+    )
+    .bind(entry_id)
+    .bind(minutes)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test]
+async fn flagged_question_escalates(pool: sqlx::PgPool) {
+    let (user_id, plan_id, _) = board(&pool, "esc-flag").await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let plain = ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        None,
+        serde_json::json!({}),
+        "q-plain",
+    )
+    .await;
+    let flagged = ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        None,
+        serde_json::json!({"escalate": true}),
+        "q-flag",
+    )
+    .await;
+    let esc = coordination::list_escalations(&pool, &user_id)
+        .await
+        .unwrap();
+    assert_eq!(esc.len(), 1);
+    assert_eq!(esc[0].entry.id, flagged.id);
+    assert_ne!(esc[0].entry.id, plain.id);
+    assert_eq!(esc[0].plan_id, plan_id);
+    assert_eq!(esc[0].plan_title, "Coordinate work");
+    assert!(esc[0].age_seconds >= 0);
+}
+
+#[sqlx::test]
+async fn old_directed_question_escalates(pool: sqlx::PgPool) {
+    let (user_id, plan_id, _) = board(&pool, "esc-old").await;
+    let root = run(&pool, &user_id, &plan_id, "root").await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let fresh = ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &root.id,
+        Some(&worker.id),
+        serde_json::json!({}),
+        "q-fresh",
+    )
+    .await;
+    let old = ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &root.id,
+        Some(&worker.id),
+        serde_json::json!({}),
+        "q-old",
+    )
+    .await;
+    backdate(&pool, &old.id, 16).await;
+    let esc = coordination::list_escalations(&pool, &user_id)
+        .await
+        .unwrap();
+    assert_eq!(esc.len(), 1);
+    assert_eq!(esc[0].entry.id, old.id);
+    assert!(esc[0].age_seconds >= 16 * 60);
+    assert_ne!(esc[0].entry.id, fresh.id);
+}
+
+#[sqlx::test]
+async fn answered_question_does_not_escalate(pool: sqlx::PgPool) {
+    let (user_id, plan_id, _) = board(&pool, "esc-ans").await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let human = run(&pool, &user_id, &plan_id, "human").await;
+    let q = ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &worker.id,
+        None,
+        serde_json::json!({"escalate": true}),
+        "q-1",
+    )
+    .await;
+    coordination::append_entry(
+        &pool,
+        &user_id,
+        &plan_id,
+        coordination::NewEntry {
+            task_id: None,
+            author_run_id: human.id.clone(),
+            recipient_run_id: None,
+            reply_to_id: Some(q.id.clone()),
+            kind: "answer".into(),
+            body: "Postgres".into(),
+            metadata: serde_json::json!({}),
+            client_mutation_id: "a-1".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let esc = coordination::list_escalations(&pool, &user_id)
+        .await
+        .unwrap();
+    assert!(esc.is_empty());
+}
+
+#[sqlx::test]
+async fn question_to_abandoned_run_escalates(pool: sqlx::PgPool) {
+    let (user_id, plan_id, _) = board(&pool, "esc-aband").await;
+    let root = run(&pool, &user_id, &plan_id, "root").await;
+    let worker = run(&pool, &user_id, &plan_id, "worker").await;
+    let q = ask(
+        &pool,
+        &user_id,
+        &plan_id,
+        &root.id,
+        Some(&worker.id),
+        serde_json::json!({}),
+        "q-1",
+    )
+    .await;
+    assert!(
+        coordination::list_escalations(&pool, &user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    coordination::ack_run(&pool, &user_id, &plan_id, &worker.id, 0, Some("abandoned"))
+        .await
+        .unwrap();
+    let esc = coordination::list_escalations(&pool, &user_id)
+        .await
+        .unwrap();
+    assert_eq!(esc.len(), 1);
+    assert_eq!(esc[0].entry.id, q.id);
+}

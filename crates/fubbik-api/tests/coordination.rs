@@ -1151,3 +1151,39 @@ async fn review_gate_flow_works_over_http(pool: sqlx::PgPool) {
     assert_eq!(body["task"]["status"], "done");
     assert_eq!(body["entry"]["metadata"]["verdict"], "approved");
 }
+
+#[sqlx::test(migrations = "../fubbik-db/migrations")]
+async fn flagged_questions_list_as_escalations_until_answered(pool: sqlx::PgPool) {
+    let app = TestApp::new(pool);
+    let user = signup(app.clone(), "escalate@example.test").await;
+    let (plan_id, _) = create_plan(app.clone(), &user).await;
+    let worker = join_run(app.clone(), &user, &plan_id, "worker").await;
+    let human = join_run(app.clone(), &user, &plan_id, "human").await;
+    let question = write_entry(
+        app.clone(),
+        &user,
+        &plan_id,
+        serde_json::json!({
+            "runId": worker["id"], "kind": "question", "body": "Which db?",
+            "metadata": {"escalate": true}, "clientMutationId": "q-1"
+        }),
+    )
+    .await;
+    let list = send(app.clone(), &user, "GET", "/api/board/escalations", None).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let list = json(list).await;
+    assert_eq!(list[0]["entry"]["id"], question["id"]);
+    assert_eq!(list[0]["planTitle"], "Coordinate");
+    write_entry(
+        app.clone(),
+        &user,
+        &plan_id,
+        serde_json::json!({
+            "runId": human["id"], "kind": "answer", "body": "pg",
+            "replyToId": question["id"], "clientMutationId": "a-1"
+        }),
+    )
+    .await;
+    let list = json(send(app, &user, "GET", "/api/board/escalations", None).await).await;
+    assert!(list.as_array().unwrap().is_empty());
+}

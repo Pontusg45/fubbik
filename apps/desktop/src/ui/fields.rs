@@ -68,6 +68,7 @@ impl Workspace {
             Field::Group => &mut self.group_field,
             Field::NewWorktree => &mut self.worktree_field,
             Field::Reply => &mut self.reply_field,
+            Field::Answer => &mut self.answer_field,
             Field::FubbikUrl => &mut self.fubbik_url_field,
             Field::WebUrl => &mut self.web_url_field,
             Field::FubbikBin => &mut self.fubbik_bin_field,
@@ -148,6 +149,12 @@ impl Workspace {
                 }
             }
             (Field::Reply, KeyOutcome::Submit) => self.send_reply(cx),
+            (Field::Answer, KeyOutcome::Submit) => self.send_answer(cx),
+            (Field::Answer, KeyOutcome::Cancel) => {
+                self.answering = None;
+                self.answer_field.text.clear();
+                self.focus.focus(window);
+            }
             (Field::Commit, KeyOutcome::Submit) => self.commit_staged(cx),
             (Field::GraphSearch, KeyOutcome::Submit) => self.graph_fly_to_match(cx),
             (Field::GraphSearch, KeyOutcome::Cancel) => {
@@ -194,6 +201,7 @@ impl Workspace {
             Field::Group => &self.group_field,
             Field::NewWorktree => &self.worktree_field,
             Field::Reply => &self.reply_field,
+            Field::Answer => &self.answer_field,
             Field::FubbikUrl => &self.fubbik_url_field,
             Field::WebUrl => &self.web_url_field,
             Field::FubbikBin => &self.fubbik_bin_field,

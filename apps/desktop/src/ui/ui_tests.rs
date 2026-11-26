@@ -179,6 +179,7 @@ fn knowledge_backs_off_while_the_api_is_down(cx: &mut TestAppContext) {
         w.global = Some(GlobalStatus {
             api: Err("down".into()),
             fubbik_bin: None,
+            escalations: Vec::new(),
         });
         w.note_api_status();
         (w.api_backoff, w.knowledge_paused_until.is_some())
@@ -197,6 +198,7 @@ fn knowledge_backs_off_while_the_api_is_down(cx: &mut TestAppContext) {
         w.global = Some(GlobalStatus {
             api: Ok((crate::fubbik::ApiHealth::default(), Vec::new())),
             fubbik_bin: None,
+            escalations: Vec::new(),
         });
         w.note_api_status();
         (w.api_backoff, w.knowledge_paused_until.is_some())
@@ -1541,4 +1543,47 @@ fn the_menu_bar_lists_what_needs_you_and_runs_it(cx: &mut TestAppContext) {
     assert!(commands[0].is_none(), "the heading is not clickable");
     assert!(matches!(commands.last(), Some(Some(Command::CaptureNote))));
     assert_eq!(view.read_with(cx, |w, _| w.tab), Tab::Today);
+}
+
+#[gpui::test]
+fn escalations_show_under_needs_you_and_in_the_mcp_view(cx: &mut TestAppContext) {
+    let _guard = serial();
+    // Given an unanswered agent question
+    let (view, cx) = open(cx, "");
+    view.update(cx, |w, _| {
+        w.escalations = vec![crate::fubbik::Escalation {
+            plan_id: "p1".into(),
+            plan_title: "Ship".into(),
+            entry_id: "e1".into(),
+            author_run_id: "r1".into(),
+            body: "Which db?".into(),
+            age_seconds: 1200,
+        }];
+        w.today_cache.clear();
+    });
+
+    // When
+    let rows = view.read_with(cx, |w, _| w.today_rows());
+    view.update(cx, |w, cx| {
+        w.run(
+            Command::AnswerEscalation {
+                plan_id: "p1".into(),
+                entry_id: "e1".into(),
+            },
+            cx,
+        )
+    });
+    view.read_with(cx, |w, _| w.publish_for_mcp());
+
+    // Then it is a "needs you" row with an answer action, and get_today lists it
+    let row = rows.iter().find(|r| r.title == "Which db?").expect("row");
+    assert_eq!(row.section, crate::ui::today::Section::Needs);
+    assert_eq!(row.primary_label, "Answer");
+    assert!(row.detail.as_deref().unwrap().contains("Ship"));
+    assert_eq!(
+        view.read_with(cx, |w, _| w.answering.clone()),
+        Some(("p1".into(), "e1".into()))
+    );
+    let today = crate::mcp::call_tool("get_today", &serde_json::json!({})).unwrap();
+    assert_eq!(today["escalations"][0]["entryId"], "e1");
 }

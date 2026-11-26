@@ -32,6 +32,8 @@ pub struct Published {
     /// One object per repo (see `ui/mcp_publish.rs`).
     pub repos: Vec<Value>,
     pub today: Vec<Value>,
+    /// Agent questions waiting for the user (`GET /api/board/escalations`).
+    pub escalations: Vec<Value>,
     pub at: Option<SystemTime>,
 }
 
@@ -40,7 +42,7 @@ fn published() -> &'static Mutex<Published> {
     PUBLISHED.get_or_init(Default::default)
 }
 
-pub fn publish(repos: Vec<Value>, today: Vec<Value>) {
+pub fn publish(repos: Vec<Value>, today: Vec<Value>, escalations: Vec<Value>) {
     let mut published = published().lock().unwrap();
     // What changed since the last view goes to the change feed.
     if published.at.is_some() {
@@ -49,6 +51,7 @@ pub fn publish(repos: Vec<Value>, today: Vec<Value>) {
     *published = Published {
         repos,
         today,
+        escalations,
         at: Some(SystemTime::now()),
     };
 }
@@ -119,7 +122,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "get_today",
-            "description": "The app's Today list across all repos: what needs the user (waiting agents, failing processes, overlapping worktrees, failing requirements, stale knowledge), what is in flight (tasks in progress) and what is next (startable tasks).",
+            "description": "The app's Today list across all repos, as { today, escalations }: `escalations` are agent questions waiting for the user (planId, planTitle, entryId, body, ageSeconds); `today` is what needs the user (waiting agents, failing processes, overlapping worktrees, failing requirements, stale knowledge), what is in flight (tasks in progress) and what is next (startable tasks).",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -244,7 +247,7 @@ fn find_repo<'a>(repos: &'a [Value], wanted: &str) -> Result<&'a Value, String> 
         })
 }
 
-fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
+pub(crate) fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
     let state = published().lock().unwrap().clone();
     call_tool_in(state, name, args)
 }
@@ -279,7 +282,7 @@ fn call_tool_in(state: Published, name: &str, args: &Value) -> Result<Value, Str
             }
             Ok(full)
         }
-        "get_today" => Ok(Value::Array(state.today)),
+        "get_today" => Ok(json!({ "today": state.today, "escalations": state.escalations })),
         "list_sessions" => {
             let repos: Vec<&Value> = match arg("repo") {
                 Some(wanted) => vec![find_repo(&state.repos, wanted)?],
@@ -804,6 +807,7 @@ mod tests {
                 ]
             })],
             today: vec![json!({ "section": "needs_you", "title": "Fix it" })],
+            escalations: vec![json!({ "entryId": "e1", "body": "Which db?" })],
             at: Some(SystemTime::now()),
         };
         let call = |name: &str, args: Value| call_tool_in(state.clone(), name, &args);
@@ -821,7 +825,8 @@ mod tests {
         assert!(repo.get("summary").is_none());
         assert_eq!(waiting.as_array().unwrap().len(), 1);
         assert_eq!(waiting[0]["repo"], "app");
-        assert_eq!(today[0]["title"], "Fix it");
+        assert_eq!(today["today"][0]["title"], "Fix it");
+        assert_eq!(today["escalations"][0]["entryId"], "e1");
         assert!(missing.unwrap_err().contains("registered: app"));
         assert!(unpolled.unwrap_err().contains("first poll"));
     }

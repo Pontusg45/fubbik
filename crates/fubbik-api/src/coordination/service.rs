@@ -1,5 +1,5 @@
 use fubbik_core::error::AppResult;
-use fubbik_db::repo::coordination;
+use fubbik_db::repo::coordination::{self, Escalation};
 use sqlx::PgPool;
 
 use super::dto::{
@@ -285,4 +285,8 @@ pub async fn active_runs(
     Ok(ActiveRunsResponse {
         runs: coordination::list_active_runs(pool, user_id, space_id).await?,
     })
+}
+
+pub async fn escalations(pool: &PgPool, user_id: &str) -> AppResult<Vec<Escalation>> {
+    coordination::list_escalations(pool, user_id).await
 }

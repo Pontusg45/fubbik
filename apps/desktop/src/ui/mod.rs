@@ -289,6 +289,7 @@ enum Field {
     Group,
     NewWorktree,
     Reply,
+    Answer,
     FubbikUrl,
     WebUrl,
     FubbikBin,
@@ -353,6 +354,8 @@ pub struct Panel {
 pub struct GlobalStatus {
     pub api: Result<(ApiHealth, Vec<String>), String>,
     pub fubbik_bin: Option<PathBuf>,
+    /// Agent questions waiting for the user (empty when unreachable).
+    pub escalations: Vec<crate::fubbik::Escalation>,
 }
 
 struct RepoView {
@@ -530,6 +533,11 @@ pub struct Workspace {
     /// Terminal tabs are tmux sessions (tmux is installed and not turned off).
     tmux_terminals: bool,
     reply_field: TextField,
+    /// The escalation being answered on Today: (plan id, entry id).
+    answering: Option<(String, String)>,
+    answer_field: TextField,
+    /// Agent questions waiting for the user, from the slow poll.
+    escalations: Vec<crate::fubbik::Escalation>,
     fubbik_url_field: TextField,
     web_url_field: TextField,
     fubbik_bin_field: TextField,
@@ -711,6 +719,9 @@ impl Workspace {
             active_terminal: None,
             tmux_terminals: false,
             reply_field: TextField::new(cx),
+            answering: None,
+            answer_field: TextField::new(cx),
+            escalations: Vec::new(),
             fubbik_url_field: TextField::new(cx),
             web_url_field: TextField::new(cx),
             fubbik_bin_field: TextField::new(cx),

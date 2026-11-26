@@ -999,6 +999,10 @@ impl Workspace {
                     self.show_error(error);
                 }
             }
+            Command::AnswerEscalation { plan_id, entry_id } => {
+                self.answer_field.text.clear();
+                self.answering = Some((plan_id, entry_id));
+            }
             Command::CompleteNote(id) => {
                 if let Err(error) = crate::tracker::complete_note(&id) {
                     self.show_error(error);

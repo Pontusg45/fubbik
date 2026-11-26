@@ -42,7 +42,21 @@ impl Workspace {
                 })
             })
             .collect();
-        crate::mcp::publish(repos, today);
+        let escalations = self
+            .escalations
+            .iter()
+            .map(|e| {
+                json!({
+                    "planId": e.plan_id,
+                    "planTitle": e.plan_title,
+                    "entryId": e.entry_id,
+                    "authorRunId": e.author_run_id,
+                    "body": e.body,
+                    "ageSeconds": e.age_seconds,
+                })
+            })
+            .collect();
+        crate::mcp::publish(repos, today, escalations);
     }
 }
 

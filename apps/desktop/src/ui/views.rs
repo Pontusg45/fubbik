@@ -214,7 +214,7 @@ impl Workspace {
                     .render_sessions(index, snapshot, window, cx)
                     .into_any_element(),
                 Tab::Agents => self.render_all_agents(window, cx),
-                Tab::Today => self.render_today(cx),
+                Tab::Today => self.render_today(window, cx),
                 Tab::Tools | Tab::Deps | Tab::Settings => {
                     muted("This is on Home").into_any_element()
                 }

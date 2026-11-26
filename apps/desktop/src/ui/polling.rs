@@ -182,6 +182,7 @@ impl Workspace {
                     api: client
                         .health()
                         .and_then(|health| Ok((health, client.capabilities()?))),
+                    escalations: client.escalations().unwrap_or_default(),
                     fubbik_bin: setup::resolve_fubbik_bin(configured.as_deref(), &repos),
                 }
             })
@@ -193,6 +194,9 @@ impl Workspace {
                 None => None,
             };
             this.update(cx, |this, cx| {
+                if let Some(status) = &global {
+                    this.escalations = status.escalations.clone();
+                }
                 if global.is_some() {
                     this.global = global;
                     this.note_api_status();
