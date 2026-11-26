@@ -582,6 +582,42 @@ async fn claim_next_returns_ready_tasks_in_order_and_none_when_exhausted(pool: s
 }
 
 #[sqlx::test]
+async fn claim_next_skips_task_overlapping_live_claim(pool: sqlx::PgPool) {
+    // Given A (crates/x/**) claimed by run 1, B (one file under it) and C (web/**)
+    let (user_id, plan_id, a) = board(&pool, "claim-overlap").await;
+    let b = task(&pool, &user_id, &plan_id, "B").await;
+    let c = task(&pool, &user_id, &plan_id, "C").await;
+    for (id, p) in [
+        (&a, "crates/x/**"),
+        (&b, "crates/x/src/lib.rs"),
+        (&c, "web/**"),
+    ] {
+        sqlx::query("UPDATE plan_task SET paths = ARRAY[$2] WHERE id = $1")
+            .bind(id)
+            .bind(p)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let run1 = run(&pool, &user_id, &plan_id, "one").await;
+    let run2 = run(&pool, &user_id, &plan_id, "two").await;
+    coordination::claim_task(&pool, &user_id, &plan_id, &a, &run1.id, 600)
+        .await
+        .unwrap();
+    // When run 2 claims next
+    let got = coordination::claim_next_task(&pool, &user_id, &plan_id, &run2.id, 600, None)
+        .await
+        .unwrap()
+        .unwrap();
+    // Then B is skipped and C is taken
+    assert_eq!(got.1.id, c);
+    // And explicit claim of B still works
+    coordination::claim_task(&pool, &user_id, &plan_id, &b, &run2.id, 600)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
 async fn claim_next_with_a_space_skips_tasks_of_other_spaces(pool: sqlx::PgPool) {
     // Given tasks for space A, space B and no space (in that order)
     let (user_id, plan_id, first) = board(&pool, "claim-space").await;

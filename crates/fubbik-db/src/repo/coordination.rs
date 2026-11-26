@@ -4,6 +4,7 @@
 //! leased task claims. Callers never assemble ownership checks or lease SQL.
 
 use fubbik_core::error::{AppError, AppResult};
+use fubbik_core::paths::overlaps;
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
 
@@ -1347,7 +1348,8 @@ pub async fn read_board_waiting(
 /// lease. Concurrent callers skip rows another caller is claiming
 /// (`FOR UPDATE SKIP LOCKED`), so each gets a different task. `None` when no
 /// task is ready. With `space_id`, only tasks for that space or with no space
-/// are considered.
+/// are considered. Tasks whose `paths` overlap a task with a live claim or in
+/// `review` are skipped (the explicit `claim_task` does not apply this guard).
 pub async fn claim_next_task(
     pool: &PgPool,
     user_id: &str,
@@ -1366,7 +1368,7 @@ pub async fn claim_next_task(
         return Err(AppError::NotFound("Agent run".into()));
     }
     let candidate_sql = format!(
-        r#"SELECT t.id FROM plan_task t
+        r#"SELECT t.id, t.paths FROM plan_task t
            LEFT JOIN plan_task_claim c ON c.task_id = t.id
            WHERE t.plan_id = $1
              AND t.status NOT IN ('done', 'skipped', 'blocked', 'review')
@@ -1376,20 +1378,45 @@ pub async fn claim_next_task(
              AND NOT EXISTS (SELECT 1 FROM plan_task_dependency d
                              JOIN plan_task dt ON dt.id = d.depends_on_task_id
                              WHERE d.task_id = t.id AND dt.status NOT IN ('done', 'skipped'))
-           ORDER BY (t.assigned_run_id IS NOT NULL AND t.assigned_run_id = $3) DESC, t."order" ASC, t.id ASC
-           LIMIT 1
-           FOR UPDATE OF t SKIP LOCKED"#,
+           ORDER BY (t.assigned_run_id IS NOT NULL AND t.assigned_run_id = $3) DESC, t."order" ASC, t.id ASC"#,
         eligible = eligible_sql("$3")
     );
     let mut tx = pool.begin().await?;
     let mut attempts = 0;
     let (task_id, claim) = loop {
-        let candidate: Option<String> = sqlx::query_scalar(&candidate_sql)
+        let candidates: Vec<(String, Vec<String>)> = sqlx::query_as(&candidate_sql)
             .bind(plan_id)
             .bind(space_id)
             .bind(run_id)
-            .fetch_optional(&mut *tx)
+            .fetch_all(&mut *tx)
             .await?;
+        // Paths of tasks being worked on (live claim) or awaiting review: a
+        // candidate touching the same files would collide with them.
+        let active: Vec<Vec<String>> = sqlx::query_scalar(
+            r#"SELECT t.paths FROM plan_task t
+               LEFT JOIN plan_task_claim c ON c.task_id = t.id
+               WHERE t.plan_id = $1
+                 AND ((c.task_id IS NOT NULL AND c.lease_expires_at > now()) OR t.status = 'review')"#,
+        )
+        .bind(plan_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut candidate: Option<String> = None;
+        for (id, paths) in candidates {
+            if active.iter().any(|a| overlaps(&paths, a)) {
+                continue;
+            }
+            // Lock the row; skip it when another caller is claiming it.
+            let locked: Option<String> =
+                sqlx::query_scalar("SELECT id FROM plan_task WHERE id = $1 FOR UPDATE SKIP LOCKED")
+                    .bind(&id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if locked.is_some() {
+                candidate = Some(id);
+                break;
+            }
+        }
         let Some(task_id) = candidate else {
             tx.commit().await?;
             return Ok(None);
