@@ -12431,7 +12431,8 @@
           "status",
           "order",
           "dependsOn",
-          "paths"
+          "paths",
+          "metadata"
         ],
         "properties": {
           "agentProfile": {
@@ -12460,6 +12461,13 @@
           },
           "id": {
             "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "order": {
             "type": "integer",

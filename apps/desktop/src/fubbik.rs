@@ -56,6 +56,8 @@ pub struct TaskLink {
     /// is still this commit means nothing was done yet.
     pub base_commit: Option<String>,
     pub worktree: Option<String>,
+    /// The branch landed on main; the orchestrator rollup shows it.
+    pub merged: bool,
 }
 
 pub const LINK_KEY: &str = "fubbikDesktop";
@@ -711,16 +713,7 @@ impl FubbikClient {
 
     /// Records where a task's work happens, merged into its existing metadata.
     pub fn set_task_link(&self, plan_id: &str, task: &Task, link: &TaskLink) -> Result<(), String> {
-        let mut metadata: Value = task
-            .metadata_raw
-            .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
-            .unwrap_or_else(|| json!({}));
-        metadata[LINK_KEY] = json!({
-            "branch": link.branch,
-            "baseCommit": link.base_commit,
-            "worktree": link.worktree,
-        });
+        let metadata = link_metadata(task, link);
         self.patch(
             &format!("/api/plans/{plan_id}/tasks/{}", task.id),
             json!({ "metadata": metadata }),
@@ -938,6 +931,7 @@ fn parse_task(task: &Value) -> Option<Task> {
                 branch: opt(link, "branch"),
                 base_commit: opt(link, "baseCommit"),
                 worktree: opt(link, "worktree"),
+                merged: link["merged"].as_bool().unwrap_or(false),
             }
         },
         metadata_raw: task
@@ -945,6 +939,22 @@ fn parse_task(task: &Value) -> Option<Task> {
             .filter(|m| m.is_object())
             .map(|m| m.to_string()),
     })
+}
+
+/// The task's metadata with `fubbikDesktop` replaced by `link`.
+fn link_metadata(task: &Task, link: &TaskLink) -> Value {
+    let mut metadata: Value = task
+        .metadata_raw
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_else(|| json!({}));
+    metadata[LINK_KEY] = json!({
+        "branch": link.branch,
+        "baseCommit": link.base_commit,
+        "worktree": link.worktree,
+        "merged": link.merged,
+    });
+    metadata
 }
 
 fn parse_plan_detail(value: &Value) -> PlanDetail {
@@ -1361,6 +1371,31 @@ mod tests {
                 .filter(|r| r.starts_with("PATCH /api/plans/p1/tasks/t1"))
                 .count(),
             3
+        );
+    }
+
+    #[test]
+    fn task_link_payload_carries_the_merged_flag() {
+        // Given a task with other metadata
+        let task = Task {
+            metadata_raw: Some(r#"{"keep":true}"#.into()),
+            ..Default::default()
+        };
+        let link = TaskLink {
+            branch: Some("task/x".into()),
+            merged: true,
+            ..Default::default()
+        };
+
+        // When the link is written
+        let metadata = link_metadata(&task, &link);
+
+        // Then the flag is set and survives a round trip, other keys kept
+        assert_eq!(metadata[LINK_KEY]["merged"], true);
+        assert_eq!(metadata["keep"], true);
+        assert_eq!(
+            link_metadata(&task, &TaskLink::default())[LINK_KEY]["merged"],
+            false
         );
     }
 

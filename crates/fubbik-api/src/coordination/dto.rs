@@ -175,6 +175,8 @@ pub struct BoardTask {
     pub agent_profile: Option<String>,
     pub assigned_run_id: Option<String>,
     pub paths: Vec<String>,
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
+    pub metadata: sqlx::types::Json<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]

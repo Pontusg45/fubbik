@@ -595,6 +595,7 @@ fn merged_task_branch_closes_the_task_and_removes_its_worktree(cx: &mut TestAppC
             branch: Some("task/a".into()),
             base_commit: Some(base.clone()),
             worktree: Some(wt.display().to_string()),
+            merged: false,
         };
         with_knowledge(w, plan);
         let mut snapshot = w.repos[0].snapshot.clone().unwrap_or_default();

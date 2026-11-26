@@ -164,6 +164,7 @@ pub fn start(
             branch: Some(branch),
             base_commit,
             worktree: Some(path.to_string_lossy().into_owned()),
+            merged: false,
         };
         // Best effort: without it the task just is not closed automatically.
         let _ = client.set_task_link(&plan.id, task, &link);

@@ -6,7 +6,7 @@ use super::*;
 use crate::activity;
 use std::path::Path;
 
-use crate::fubbik::{PlanDetail, Task};
+use crate::fubbik::{PlanDetail, Task, TaskLink};
 
 /// What a task has cost so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -467,6 +467,15 @@ impl Workspace {
                 if client.set_task_status(&plan, &task.id, target).is_err() {
                     continue;
                 }
+                // Best effort: lets the orchestrator rollup show "merged".
+                let _ = client.set_task_link(
+                    &plan,
+                    &task,
+                    &TaskLink {
+                        merged: true,
+                        ..task.link.clone()
+                    },
+                );
                 // `git worktree remove` refuses a dirty tree: nothing is lost.
                 let removed = task.link.worktree.as_deref().is_some_and(|w| {
                     Path::new(w).is_dir() && worktree::remove(&path, Path::new(w)).is_ok()

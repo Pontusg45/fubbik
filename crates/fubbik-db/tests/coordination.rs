@@ -1754,3 +1754,18 @@ async fn orchestrator_may_review_own_work_but_plain_reviewer_may_not(pool: sqlx:
     .unwrap();
     assert_eq!(task.status, "done");
 }
+
+#[sqlx::test]
+async fn read_board_includes_task_metadata(pool: sqlx::PgPool) {
+    // Given a worker that moved its task to review (records lastWorkerRunId)
+    let (user_id, plan_id, task_id) = board(&pool, "board-metadata").await;
+    let worker = run_with_caps(&pool, &user_id, &plan_id, "worker", &["sonnet"]).await;
+    worker_to_review(&pool, &user_id, &plan_id, &task_id, &worker).await;
+    // When the board is read
+    let snapshot = coordination::read_board(&pool, &user_id, &plan_id, None, 0, 100)
+        .await
+        .unwrap();
+    // Then the task carries its metadata
+    let task = snapshot.tasks.iter().find(|t| t.id == task_id).unwrap();
+    assert_eq!(task.metadata.0["lastWorkerRunId"], worker.id.as_str());
+}

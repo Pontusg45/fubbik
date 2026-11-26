@@ -39,12 +39,22 @@ pub(crate) async fn call(api: &ApiClient, name: &str, arguments: &Value) -> Resu
             let plan_id = required(arguments, "planId")?;
             let mut query = Vec::new();
             push_string(&mut query, arguments, "runId", "runId");
-            push_number(&mut query, arguments, "afterSequence", "afterSequence");
-            push_number(&mut query, arguments, "limit", "limit");
+            let rollup = arguments.get("format").and_then(Value::as_str) == Some("rollup");
+            if rollup {
+                // The rollup counts open questions, so it needs the whole journal.
+                query.push(("afterSequence", "0".into()));
+                query.push(("limit", "500".into()));
+            } else {
+                push_number(&mut query, arguments, "afterSequence", "afterSequence");
+                push_number(&mut query, arguments, "limit", "limit");
+            }
             push_number(&mut query, arguments, "waitSeconds", "waitSeconds");
             let board = api
                 .get(&format!("/api/plans/{plan_id}/board"), &query)
                 .await?;
+            if rollup {
+                return Ok(text_result(format_rollup(&board)));
+            }
             Ok(text_result(format_board(
                 &board,
                 arguments.get("runId").and_then(Value::as_str),
@@ -162,7 +172,7 @@ pub(crate) fn definitions() -> Vec<Value> {
             "read_board",
             "Read persistent tasks, claims, agents, and journal changes",
             object(
-                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."}}),
+                json!({"planId":{"type":"string"},"runId":{"type":"string"},"afterSequence":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":500},"waitSeconds":{"type":"integer","minimum":0,"maximum":50,"description":"Block until something new arrives (a journal entry, claim change or task transition), up to this many seconds. Use with afterSequence instead of polling in a loop."},"format":{"type":"string","enum":["full","rollup"],"description":"rollup: one line per task (status, profile, assignee and heartbeat age, lease left, branch, open questions) plus ready/in-review/abandoned lists, for an orchestrator. Ignores afterSequence and limit. Default full."}}),
                 &["planId"],
             ),
         ),
@@ -266,6 +276,153 @@ fn format_active_runs(active: &Value) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// One line per task plus footer groups; for an orchestrator tracking a plan.
+fn format_rollup(board: &Value) -> String {
+    format_rollup_at(board, chrono::Utc::now())
+}
+
+fn format_rollup_at(board: &Value, now: chrono::DateTime<chrono::Utc>) -> String {
+    let runs = array(board, "runs");
+    let claims = array(board, "claims");
+    let entries = array(board, "entries");
+    let tasks = array(board, "tasks");
+    let at = |value: &Value, key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+            .map(|time| time.to_utc())
+    };
+    let is_done = |id: &str| {
+        tasks
+            .iter()
+            .any(|task| string(task, "id") == id && string(task, "status") == "done")
+    };
+    let mut lines = vec![
+        format!("# {}", string(&board["plan"], "title")),
+        format!(
+            "Plan: {} ({})",
+            string(&board["plan"], "id"),
+            string(&board["plan"], "status")
+        ),
+        String::new(),
+    ];
+    let (mut ready, mut review, mut abandoned) = (Vec::new(), Vec::new(), Vec::new());
+    for task in tasks {
+        let id = string(task, "id");
+        let status = string(task, "status");
+        let title = string(task, "title");
+        let claim = claims.iter().find(|claim| string(claim, "taskId") == id);
+        // The run holding the task, else the one assigned, else the last worker.
+        let assignee_id = claim
+            .map(|claim| string(claim, "agentRunId"))
+            .or_else(|| {
+                task.get("assignedRunId")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .or_else(|| {
+                task["metadata"]
+                    .get("lastWorkerRunId")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            });
+        let assignee = assignee_id
+            .as_deref()
+            .and_then(|id| runs.iter().find(|run| string(run, "id") == id));
+        let heartbeat = assignee
+            .and_then(|run| at(run, "lastHeartbeatAt"))
+            .map(|time| age(now - time))
+            .unwrap_or_else(|| "-".into());
+        let lease = match claim {
+            Some(claim) if claim["expired"].as_bool() == Some(true) => "expired".to_string(),
+            Some(claim) => at(claim, "leaseExpiresAt")
+                .map(|time| {
+                    let left = (time - now).num_seconds().max(0);
+                    format!("{}:{:02}", left / 60, left % 60)
+                })
+                .unwrap_or_else(|| "-".into()),
+            None => "-".into(),
+        };
+        let link = &task["metadata"]["fubbikDesktop"];
+        let branch = link
+            .get("branch")
+            .and_then(Value::as_str)
+            .map(|branch| {
+                if link["merged"].as_bool() == Some(true) {
+                    format!("{branch} ✓merged")
+                } else {
+                    branch.to_string()
+                }
+            })
+            .unwrap_or_else(|| "-".into());
+        let open_questions = entries
+            .iter()
+            .filter(|entry| {
+                string(entry, "kind") == "question"
+                    && entry.get("taskId").and_then(Value::as_str) == Some(id.as_str())
+                    && !entries.iter().any(|answer| {
+                        string(answer, "kind") == "answer"
+                            && answer.get("replyToId").and_then(Value::as_str)
+                                == Some(string(entry, "id").as_str())
+                    })
+            })
+            .count();
+        lines.push(format!(
+            "{status} · {title} · {} · {} ({heartbeat}) · lease {lease} · {branch} · {open_questions} open questions",
+            task.get("agentProfile")
+                .and_then(Value::as_str)
+                .unwrap_or("-"),
+            assignee.map(|run| string(run, "handle")).unwrap_or_else(|| "-".into()),
+        ));
+        let deps_done = array(task, "dependsOn")
+            .iter()
+            .all(|dep| dep.as_str().is_some_and(is_done));
+        let assigned = task.get("assignedRunId").and_then(Value::as_str).is_some();
+        if status == "pending" && !assigned && claim.is_none() && deps_done {
+            ready.push(title.clone());
+        }
+        if status == "review" {
+            review.push(title.clone());
+        }
+        if !matches!(status.as_str(), "done" | "skipped")
+            && assignee.is_some_and(|run| string(run, "status") == "abandoned")
+        {
+            abandoned.push(title);
+        }
+    }
+    if tasks.is_empty() {
+        lines.push("No tasks.".into());
+    }
+    let footer = [
+        ("Ready & unassigned", ready),
+        ("In review", review),
+        ("Assignee abandoned", abandoned),
+    ];
+    let mut first = true;
+    for (label, titles) in footer {
+        if titles.is_empty() {
+            continue;
+        }
+        if first {
+            lines.push(String::new());
+            first = false;
+        }
+        lines.push(format!("{label}: {}", titles.join(", ")));
+    }
+    lines.join("\n")
+}
+
+fn age(elapsed: chrono::Duration) -> String {
+    let seconds = elapsed.num_seconds().max(0);
+    match seconds {
+        0..=59 => format!("{seconds}s"),
+        60..=3599 => format!("{}m", seconds / 60),
+        3600..=86399 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86400),
+    }
 }
 
 fn format_board(board: &Value, run_id: Option<&str>) -> String {
@@ -485,6 +642,91 @@ mod tests {
         assert!(text.contains("codex, until tomorrow"));
         assert!(text.contains("## Direct messages"));
         assert!(text.contains("Next cursor: 5"));
+    }
+
+    #[test]
+    fn rollup_formats_tasks_and_footer() {
+        // Given a board with one task per state, a merged link and an abandoned assignee
+        let board = json!({
+            "plan":{"id":"plan-1","title":"Migration","status":"in_progress"},
+            "tasks":[
+                {"id":"t1","title":"Ship API","status":"in_progress","agentProfile":"sonnet","assignedRunId":"r1","dependsOn":[],"metadata":{"fubbikDesktop":{"branch":"task/ship-api"}}},
+                {"id":"t2","title":"Write docs","status":"review","agentProfile":null,"assignedRunId":null,"dependsOn":["t1"],"metadata":{"lastWorkerRunId":"r2","fubbikDesktop":{"branch":"task/docs","merged":true}}},
+                {"id":"t3","title":"Port CLI","status":"pending","agentProfile":"haiku","assignedRunId":null,"dependsOn":[],"metadata":{}},
+                {"id":"t4","title":"Fix tests","status":"in_progress","agentProfile":null,"assignedRunId":"r3","dependsOn":[],"metadata":{}},
+                {"id":"t5","title":"Later","status":"pending","agentProfile":null,"assignedRunId":null,"dependsOn":["t1"],"metadata":{}},
+                {"id":"t6","title":"Done thing","status":"done","agentProfile":null,"assignedRunId":null,"dependsOn":[],"metadata":{}}
+            ],
+            "runs":[
+                {"id":"r1","handle":"alice","status":"active","lastHeartbeatAt":"2026-11-26T11:57:00.000Z"},
+                {"id":"r2","handle":"bob","status":"finished","lastHeartbeatAt":"2026-11-26T10:00:00.000Z"},
+                {"id":"r3","handle":"carol","status":"abandoned","lastHeartbeatAt":"2026-11-26T11:00:00.000Z"}
+            ],
+            "claims":[{"taskId":"t1","agentRunId":"r1","expired":false,"leaseExpiresAt":"2026-11-26T12:12:05.000Z"}],
+            "entries":[
+                {"id":"e1","sequence":1,"authorRunId":"r1","taskId":"t1","kind":"question","body":"Which db?"},
+                {"id":"e2","sequence":2,"authorRunId":"r1","taskId":"t1","kind":"question","body":"Which port?"},
+                {"id":"e3","sequence":3,"authorRunId":"r2","replyToId":"e1","taskId":"t1","kind":"answer","body":"pg"},
+                {"id":"e4","sequence":4,"authorRunId":"r1","taskId":"t3","kind":"note","body":"n/a"}
+            ],
+            "cursor":{"nextSequence":5,"hasMore":false}
+        });
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-26T12:00:00Z")
+            .unwrap()
+            .to_utc();
+
+        // When the rollup is formatted
+        let text = super::format_rollup_at(&board, now);
+
+        // Then each task is one line and the footer lists the groups
+        let expected = [
+            "# Migration",
+            "Plan: plan-1 (in_progress)",
+            "",
+            "in_progress · Ship API · sonnet · alice (3m) · lease 12:05 · task/ship-api · 1 open questions",
+            "review · Write docs · - · bob (2h) · lease - · task/docs ✓merged · 0 open questions",
+            "pending · Port CLI · haiku · - (-) · lease - · - · 0 open questions",
+            "in_progress · Fix tests · - · carol (1h) · lease - · - · 0 open questions",
+            "pending · Later · - · - (-) · lease - · - · 0 open questions",
+            "done · Done thing · - · - (-) · lease - · - · 0 open questions",
+            "",
+            "Ready & unassigned: Port CLI",
+            "In review: Write docs",
+            "Assignee abandoned: Fix tests",
+        ]
+        .join("\n");
+        assert_eq!(text, expected);
+    }
+
+    #[tokio::test]
+    async fn read_board_rollup_format_reads_from_the_start() {
+        // Given a board endpoint that must be asked for the whole journal
+        let api = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/api/plans/plan-1/board"))
+            .and(wiremock::matchers::query_param("afterSequence", "0"))
+            .and(wiremock::matchers::query_param("limit", "500"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "plan":{"id":"plan-1","title":"Migration","status":"in_progress"},
+                "tasks":[],"runs":[],"claims":[],"entries":[],
+                "cursor":{"nextSequence":1,"hasMore":false}
+            })))
+            .mount(&api)
+            .await;
+
+        // When read with format rollup
+        let result = call(
+            &ApiClient::new(api.uri()),
+            "read_board",
+            &json!({"planId":"plan-1","format":"rollup"}),
+        )
+        .await
+        .unwrap();
+
+        // Then the rollup (not the full board) comes back
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("# Migration"));
+        assert!(!text.contains("## Tasks"));
     }
 
     #[tokio::test]

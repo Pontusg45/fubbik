@@ -143,6 +143,7 @@ pub struct BoardTask {
     pub agent_profile: Option<String>,
     pub assigned_run_id: Option<String>,
     pub paths: Vec<String>,
+    pub metadata: Json<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -224,7 +225,7 @@ pub async fn read_board(
     };
     let tasks = sqlx::query_as::<_, BoardTask>(
         r#"SELECT t.id, t.title, t.description, t.status, t."order", t.space_id,
-                  t.agent_profile, t.assigned_run_id, t.paths,
+                  t.agent_profile, t.assigned_run_id, t.paths, t.metadata,
                   COALESCE(
                     array_agg(d.depends_on_task_id ORDER BY d.created_at, d.id)
                       FILTER (WHERE d.depends_on_task_id IS NOT NULL),
@@ -234,7 +235,7 @@ pub async fn read_board(
            LEFT JOIN plan_task_dependency d ON d.task_id = t.id
            WHERE t.plan_id = $1
            GROUP BY t.id, t.title, t.description, t.status, t."order", t.space_id,
-                    t.agent_profile, t.assigned_run_id, t.paths
+                    t.agent_profile, t.assigned_run_id, t.paths, t.metadata
            ORDER BY t."order" ASC, t.id ASC"#,
     )
     .bind(plan_id)

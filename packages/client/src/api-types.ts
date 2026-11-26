@@ -4140,6 +4140,9 @@ export interface components {
             dependsOn: string[];
             description?: string | null;
             id: string;
+            metadata: {
+                [key: string]: unknown;
+            };
             /** Format: int32 */
             order: number;
             paths: string[];
