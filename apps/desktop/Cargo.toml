@@ -50,7 +50,18 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # build through gpui, so these add no crates.
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder", "NSMenu", "NSMenuItem"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSStatusBarButton",
+    "NSButton",
+    "NSControl",
+    "NSView",
+    "NSResponder",
+    "NSMenu",
+    "NSMenuItem"
+] }
 
 [dev-dependencies]
 tempfile = "3"
