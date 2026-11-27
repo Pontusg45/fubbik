@@ -419,6 +419,9 @@ fn unknown_subcommand_dispatches_to_a_fubbik_plugin() {
     let out = Command::new(env!("CARGO_BIN_EXE_fubbik"))
         .args(["--json", "echo-test", "hello"])
         .env("FUBBIK_PLUGIN_PATH", &dir)
+        // No desktop server.json here, so the default URL is used.
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("FUBBIK_URL")
         .output()
         .expect("binary runs");
 

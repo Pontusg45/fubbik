@@ -117,14 +117,17 @@ pub fn resolve_base_url(explicit: Option<&str>) -> Result<String> {
         return Ok(url.trim_end_matches('/').into());
     }
     let (config, _) = load()?;
-    Ok(server_url_or_default(&config))
+    Ok(server_url_or_default(&config, discovered_server))
 }
 
-fn server_url_or_default(config: &Config) -> String {
+fn server_url_or_default(
+    config: &Config,
+    discover: impl FnOnce() -> Option<DiscoveredServer>,
+) -> String {
     config
         .server_url
         .clone()
-        .or_else(|| discovered_server().map(|d| d.url))
+        .or_else(|| discover().map(|d| d.url))
         .as_deref()
         .unwrap_or(DEFAULT_SERVER_URL)
         .trim_end_matches('/')
@@ -192,10 +195,10 @@ mod tests {
 
     #[test]
     fn default_server_url_is_port_3000() {
-        // Given a configuration with no server URL set (no env, no file read)
+        // Given a configuration with no server URL set and no desktop server running
         let config = Config::default();
         // When the URL is resolved from that configuration
-        let url = server_url_or_default(&config);
+        let url = server_url_or_default(&config, || None);
         // Then it falls back to the standard API port
         assert_eq!(url, "http://localhost:3000");
         assert_eq!(DEFAULT_SERVER_URL, "http://localhost:3000");
