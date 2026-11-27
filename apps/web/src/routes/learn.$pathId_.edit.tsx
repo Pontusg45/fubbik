@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { LearningPathForm, type LearningPath } from "@/features/learning-paths/learning-path-form";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/learn/$pathId_/edit")({ component: EditLearningPath });
 
@@ -11,7 +11,7 @@ function EditLearningPath() {
     const { pathId } = Route.useParams();
     const query = useQuery({
         queryKey: ["learning-path", pathId],
-        queryFn: async () => unwrapEden(await api.api["learning-paths"]({ id: pathId }).get()) as LearningPath
+        queryFn: async () => unwrap(await api.api["learning-paths"]({ id: pathId }).get()) as LearningPath
     });
     if (query.isLoading) return <p className="container mx-auto px-4 py-8">Loading learning path…</p>;
     if (query.isError || !query.data)

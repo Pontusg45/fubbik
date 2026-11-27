@@ -11,7 +11,7 @@ import type { ChunkSearchParams } from "@/features/chunks/use-chunk-filters";
 import { useCollections } from "@/features/chunks/use-collections";
 import { useSavedFilters } from "@/features/chunks/use-saved-filters";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface ChunksToolbarProps {
     // search / filter state
@@ -276,7 +276,7 @@ export function SubGroupSelect({
         queryKey: ["tag-types"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api["tag-types"].get());
+                return unwrap(await api.api["tag-types"].get());
             } catch {
                 return [];
             }
@@ -313,7 +313,7 @@ export function TagTypeGroupSelect({ value, onChange }: { value?: string; onChan
         queryKey: ["tag-types"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api["tag-types"].get());
+                return unwrap(await api.api["tag-types"].get());
             } catch {
                 return [];
             }

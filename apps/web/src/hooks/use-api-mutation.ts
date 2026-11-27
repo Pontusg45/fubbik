@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient, type UseMutationOptions } from "@tanstack/react-query";
 import { toast } from "sonner";
 
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type QueryKey = readonly unknown[];
 
@@ -10,18 +10,18 @@ type QueryKey = readonly unknown[];
  * strict `Promise<{ data: TData; error: unknown }>` would force callers to
  * `as unknown as Promise<…>` around every eden call.
  */
-type EdenThunk<TVariables> = (vars: TVariables) => Promise<{ data: unknown; error: unknown }>;
+type ApiThunk<TVariables> = (vars: TVariables) => Promise<{ data: unknown; error: unknown }>;
 
 export interface UseApiMutationOptions<TData, TVariables> extends Omit<
     UseMutationOptions<TData, Error, TVariables>,
     "mutationFn" | "onSuccess" | "onError"
 > {
     /**
-     * Eden treaty call. Receives the mutation variables and should return the
+     * API client call. Receives the mutation variables and should return the
      * raw `{ data, error }` Promise. The result is automatically unwrapped via
-     * `unwrapEden`, so callers never touch the envelope.
+     * `unwrap`, so callers never touch the envelope.
      */
-    mutationFn: EdenThunk<TVariables>;
+    mutationFn: ApiThunk<TVariables>;
     /**
      * Query keys to invalidate on success. A single key is fine; an array of
      * keys invalidates all of them. The `|` separator isn't supported —
@@ -47,7 +47,7 @@ export interface UseApiMutationOptions<TData, TVariables> extends Omit<
 /**
  * Thin wrapper over `useMutation` that collapses the three pieces of
  * boilerplate that recur almost 100 times across the web app:
- *   1. `unwrapEden(await …)` around every eden call
+ *   1. `unwrap(await …)` around every eden call
  *   2. `queryClient.invalidateQueries({ queryKey })` on success
  *   3. `toast.error("…")` on failure
  *
@@ -70,7 +70,7 @@ export function useApiMutation<TData, TVariables = void>(options: UseApiMutation
 
     return useMutation<TData, Error, TVariables>({
         ...rest,
-        mutationFn: async vars => unwrapEden(await mutationFn(vars)) as TData,
+        mutationFn: async vars => unwrap(await mutationFn(vars)) as TData,
         onSuccess: (data, vars) => {
             if (invalidate) {
                 const keys: QueryKey[] = Array.isArray(invalidate[0]) ? (invalidate as QueryKey[]) : [invalidate as QueryKey];

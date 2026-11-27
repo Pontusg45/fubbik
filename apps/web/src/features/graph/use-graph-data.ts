@@ -13,7 +13,7 @@ import { formIslands, type IslandFormationResult } from "@/features/graph/island
 import type { GraphAction } from "@/features/graph/use-graph-state";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export type GraphData = NonNullable<ReturnType<typeof useGraphData>["data"]>;
 
@@ -23,7 +23,7 @@ export function useGraphData(dispatch: React.Dispatch<GraphAction>) {
     const { data, isLoading } = useQuery({
         queryKey: ["graph", spaceId, workspaceId],
         queryFn: async () => {
-            return unwrapEden(
+            return unwrap(
                 await api.api.graph.get({
                     query: {
                         ...(workspaceId ? { workspaceId } : {}),

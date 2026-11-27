@@ -1,9 +1,9 @@
+import { createClient } from "@fubbik/client";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { ApiError, ApiResponseParseError, isNetworkError, NetworkError } from "@/lib/api-errors";
 
-import { unwrapEden } from "./eden";
-import { createClient } from "./openapi-client";
+import { unwrap } from "./unwrap";
 
 describe("openapi client", () => {
     beforeEach(() => {
@@ -130,11 +130,11 @@ describe("api-errors", () => {
         expect(isNetworkError(new TypeError("Failed to fetch"))).toBe(false);
     });
 
-    it("unwrapEden throws ApiError with server message", () => {
+    it("unwrap throws ApiError with server message", () => {
         // Given an error response with a server message.
         try {
             // When
-            unwrapEden({ data: null, error: { status: 404, value: { message: "missing" } } });
+            unwrap({ data: null, error: { status: 404, value: { message: "missing" } } });
         } catch (error) {
             // Then
             expect(error).toBeInstanceOf(ApiError);

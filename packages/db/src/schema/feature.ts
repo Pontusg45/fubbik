@@ -21,7 +21,10 @@ export const feature = pgTable(
         updatedAt: timestamp("updated_at")
             .defaultNow()
             .notNull()
-            .$onUpdate(() => new Date())
+            .$onUpdate(() => new Date()),
+        /** Branch overlay binding: both set = overlay for (space, branch), both null = ordinary feature. */
+        branch: text("branch"),
+        boundSpaceId: text("bound_space_id").references(() => space.id, { onDelete: "set null" })
     },
     table => [
         uniqueIndex("feature_user_name_idx").on(table.userId, table.name),
@@ -53,6 +56,8 @@ export const chunkFeatureDelta = pgTable(
             .notNull()
             .references(() => feature.id, { onDelete: "cascade" }),
         delta: jsonb("delta").notNull().$type<Record<string, unknown>>(),
+        /** Write counter for optimistic concurrency on branch overlays. */
+        version: integer("version").notNull().default(1),
         createdAt: timestamp("created_at").defaultNow().notNull(),
         updatedAt: timestamp("updated_at")
             .defaultNow()

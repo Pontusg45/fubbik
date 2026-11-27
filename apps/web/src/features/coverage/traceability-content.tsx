@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardPanel } from "@/components/ui/card";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 const STATUS_STYLES: Record<string, string> = {
     passing: "bg-emerald-500/10 text-emerald-600 border-emerald-500/30 dark:text-emerald-400",
@@ -41,7 +41,7 @@ export function TraceabilityContent() {
         queryFn: async () => {
             const query: { codebaseId?: string } = {};
             if (spaceId) query.codebaseId = spaceId;
-            return unwrapEden(await api.api.requirements.traceability.get({ query }));
+            return unwrap(await api.api.requirements.traceability.get({ query }));
         }
     });
 

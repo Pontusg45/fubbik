@@ -10,7 +10,7 @@ import { Card, CardHeader, CardPanel, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import type { FileEntry } from "./types";
 
@@ -109,7 +109,7 @@ export function ImportQuickMode() {
 
     const importMutation = useMutation({
         mutationFn: async (payload: { files: FileEntry[]; spaceId: string }) => {
-            const result = unwrapEden(
+            const result = unwrap(
                 await api.api.chunks["import-docs"].post({
                     files: payload.files,
                     spaceId: payload.spaceId

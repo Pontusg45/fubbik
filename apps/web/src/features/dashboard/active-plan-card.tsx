@@ -7,7 +7,7 @@ import { PlanStatusPill } from "@/features/plans/plan-status-pill";
 import type { PlanStatusValue } from "@/features/plans/plan-status-pill";
 import type { TaskStatus } from "@/features/plans/plan-task-card";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface Task {
     id: string;
@@ -47,12 +47,12 @@ function ActivePlanCardBody() {
 
     const inProgressQuery = useQuery({
         queryKey: ["plans-in-progress"],
-        queryFn: async () => unwrapEden(await api.api.plans.get({ query: { status: "in_progress" } as any }))
+        queryFn: async () => unwrap(await api.api.plans.get({ query: { status: "in_progress" } as any }))
     });
 
     const readyQuery = useQuery({
         queryKey: ["plans-ready"],
-        queryFn: async () => unwrapEden(await api.api.plans.get({ query: { status: "ready" } as any }))
+        queryFn: async () => unwrap(await api.api.plans.get({ query: { status: "ready" } as any }))
     });
 
     const inProgressPlans = (inProgressQuery.data as any) ?? [];
@@ -61,13 +61,13 @@ function ActivePlanCardBody() {
 
     const detailQuery = useQuery({
         queryKey: ["plan-detail", activePlan?.id],
-        queryFn: async () => unwrapEden(await api.api.plans({ id: activePlan!.id }).get()),
+        queryFn: async () => unwrap(await api.api.plans({ id: activePlan!.id }).get()),
         enabled: !!activePlan?.id
     });
 
     const updateTaskMutation = useMutation({
         mutationFn: async ({ taskId, status }: { taskId: string; status: TaskStatus }) =>
-            unwrapEden(await api.api.plans({ id: activePlan!.id }).tasks({ taskId }).patch({ status })),
+            unwrap(await api.api.plans({ id: activePlan!.id }).tasks({ taskId }).patch({ status })),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["plan-detail", activePlan?.id] });
         }

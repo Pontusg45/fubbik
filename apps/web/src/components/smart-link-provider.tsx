@@ -3,7 +3,7 @@ import { useLocation } from "@tanstack/react-router";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 /* ─── Types ─── */
 
@@ -181,7 +181,7 @@ export function SmartLinkProvider({ children }: { children: ReactNode }) {
     const chunksQuery = useQuery({
         queryKey: ["smart-link-chunks"],
         queryFn: async () => {
-            const result = unwrapEden(await api.api.chunks.get({ query: { limit: "2000" } as any }));
+            const result = unwrap(await api.api.chunks.get({ query: { limit: "2000" } as any }));
             const chunks = (result as any)?.chunks ?? [];
             return chunks.map((c: any) => ({ id: c.id, title: c.title, aliases: c.aliases ?? [] }));
         },
@@ -195,7 +195,7 @@ export function SmartLinkProvider({ children }: { children: ReactNode }) {
             try {
                 // Vocabulary requires a codebaseId — fetch without to get all.
                 // If this fails (no codebase selected), return empty.
-                const result = unwrapEden(await api.api.vocabulary.get({ query: {} as any }));
+                const result = unwrap(await api.api.vocabulary.get({ query: {} as any }));
                 return (result as any[]) ?? [];
             } catch {
                 return [];
@@ -209,7 +209,7 @@ export function SmartLinkProvider({ children }: { children: ReactNode }) {
         queryKey: ["smart-link-file-refs"],
         queryFn: async () => {
             try {
-                const result = unwrapEden(await api.api["file-refs"].get());
+                const result = unwrap(await api.api["file-refs"].get());
                 return (result as any[]) ?? [];
             } catch {
                 return [];

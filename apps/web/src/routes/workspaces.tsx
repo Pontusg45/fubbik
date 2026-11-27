@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { getUser } from "@/functions/get-user";
 import { useApiListQuery, useApiQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/workspaces")({
     component: WorkspacesPage,
@@ -48,7 +48,7 @@ function WorkspacesPage() {
 
     const createMutation = useMutation({
         mutationFn: async (body: { name: string; description?: string }) => {
-            return unwrapEden(await api.api.workspaces.post(body));
+            return unwrap(await api.api.workspaces.post(body));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["workspaces"] });
@@ -61,7 +61,7 @@ function WorkspacesPage() {
 
     const deleteMutation = useMutation({
         mutationFn: async (id: string) => {
-            return unwrapEden(await api.api.workspaces({ id }).delete());
+            return unwrap(await api.api.workspaces({ id }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["workspaces"] });
@@ -72,7 +72,7 @@ function WorkspacesPage() {
 
     const addSpaceMutation = useMutation({
         mutationFn: async ({ workspaceId, spaceId }: { workspaceId: string; spaceId: string }) => {
-            return unwrapEden(await api.api.workspaces({ id: workspaceId }).spaces.post({ spaceId }));
+            return unwrap(await api.api.workspaces({ id: workspaceId }).spaces.post({ spaceId }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["workspaces"] });
@@ -84,7 +84,7 @@ function WorkspacesPage() {
 
     const removeSpaceMutation = useMutation({
         mutationFn: async ({ workspaceId, spaceId }: { workspaceId: string; spaceId: string }) => {
-            return unwrapEden(await api.api.workspaces({ id: workspaceId }).spaces({ spaceId }).delete());
+            return unwrap(await api.api.workspaces({ id: workspaceId }).spaces({ spaceId }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["workspaces"] });

@@ -5,7 +5,7 @@ import { CheckCircle, Circle, Clock, SkipForward, Ban, Eye } from "lucide-react"
 import { Badge } from "@/components/ui/badge";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 const STEP_STATUS_ICON: Record<string, React.ReactNode> = {
     done: <CheckCircle className="size-3.5 text-emerald-500" />,
@@ -44,7 +44,7 @@ function RequirementPlansBody({ requirementId }: { requirementId: string }) {
     const plansQuery = useQuery({
         queryKey: ["plans"],
         queryFn: async () => {
-            return unwrapEden(await api.api.plans.get({ query: {} })) as Array<{
+            return unwrap(await api.api.plans.get({ query: {} })) as Array<{
                 id: string;
                 title: string;
                 status: string;
@@ -60,7 +60,7 @@ function RequirementPlansBody({ requirementId }: { requirementId: string }) {
             const results: PlanWithSteps[] = [];
             for (const plan of plans) {
                 try {
-                    const raw = unwrapEden(await api.api.plans({ id: plan.id }).get());
+                    const raw = unwrap(await api.api.plans({ id: plan.id }).get());
                     // Plan tasks don't have requirementId — match via plan-level requirements instead
                     const planRequirementIds = raw.requirements.map(r => r.requirementId);
                     const detail = {

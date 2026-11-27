@@ -1,5 +1,5 @@
-import { apiOrigin } from "@/lib/api-origin";
+import { createClient } from "@fubbik/client";
 
-import { createClient } from "./openapi-client";
+import { apiOrigin } from "@/lib/api-origin";
 
 export const api = createClient(apiOrigin(), { credentials: "include" });

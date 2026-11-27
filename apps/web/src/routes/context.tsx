@@ -11,7 +11,7 @@ import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/context")({
     component: ContextPage,
@@ -66,7 +66,7 @@ function ContextPage() {
     const contextQuery = useQuery({
         queryKey: ["context-for-file", searchPath, spaceId],
         queryFn: async () => {
-            const result = unwrapEden(
+            const result = unwrap(
                 await api.api.context["for-file"].get({
                     query: {
                         path: searchPath,

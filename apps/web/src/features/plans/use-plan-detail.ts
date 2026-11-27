@@ -2,7 +2,7 @@ import type { components } from "@fubbik/client";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import type { AnalyzeGroups } from "./plan-analyze-section";
 import type { Task, TaskStatus } from "./plan-task-card";
@@ -53,6 +53,6 @@ function toPlanDetailView(detail: PlanDetail): PlanDetailView {
 export function usePlanDetail(planId: string) {
     return useQuery<PlanDetailView>({
         queryKey: ["plan-detail", planId],
-        queryFn: async () => toPlanDetailView(unwrapEden(await api.api.plans({ id: planId }).get()))
+        queryFn: async () => toPlanDetailView(unwrap(await api.api.plans({ id: planId }).get()))
     });
 }

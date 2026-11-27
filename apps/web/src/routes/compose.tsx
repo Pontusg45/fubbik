@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/compose")({
     component: ComposePage,
@@ -90,7 +90,7 @@ function ComposePage() {
 
     const searchMutation = useMutation({
         mutationFn: async ({ clauses, lim }: { clauses: any[]; lim: number }) =>
-            unwrapEden(
+            unwrap(
                 await api.api.search.query.post({
                     clauses,
                     join: "and",
@@ -124,7 +124,7 @@ function ComposePage() {
                 const full = await Promise.all(
                     searchChunks.map(async (c: any) => {
                         try {
-                            const detail = unwrapEden(await api.api.chunks({ id: c.id }).get());
+                            const detail = unwrap(await api.api.chunks({ id: c.id }).get());
                             return {
                                 id: c.id,
                                 title: c.title,

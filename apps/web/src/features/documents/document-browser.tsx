@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { DocumentDetailView } from "./document-detail";
 import { DocumentFilterBar } from "./document-filter-bar";
@@ -44,7 +44,7 @@ export function DocumentBrowser({ initialDocId, initialSection, initialGroupBy, 
 
     const saveMutation = useMutation({
         mutationFn: async ({ id, content }: { id: string; content: string }) => {
-            return unwrapEden(await api.api.chunks({ id }).patch({ content }));
+            return unwrap(await api.api.chunks({ id }).patch({ content }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["documents", selectedId] });
@@ -56,7 +56,7 @@ export function DocumentBrowser({ initialDocId, initialSection, initialGroupBy, 
     const addSectionMutation = useMutation({
         mutationFn: async ({ title, content, afterOrder }: { title: string; content: string; afterOrder: number }) => {
             if (!detail) throw new Error("No document");
-            return unwrapEden(
+            return unwrap(
                 await api.api.chunks.post({
                     title,
                     content,
@@ -109,7 +109,7 @@ export function DocumentBrowser({ initialDocId, initialSection, initialGroupBy, 
         queryKey: ["documents", activeSpaceId],
         queryFn: async () => {
             try {
-                const result = unwrapEden(await api.api.documents.get({ query: activeSpaceId ? { spaceId: activeSpaceId } : {} }));
+                const result = unwrap(await api.api.documents.get({ query: activeSpaceId ? { spaceId: activeSpaceId } : {} }));
                 return result as DocumentListItem[];
             } catch {
                 return [];
@@ -123,7 +123,7 @@ export function DocumentBrowser({ initialDocId, initialSection, initialGroupBy, 
         queryFn: async () => {
             if (!selectedId) return null;
             try {
-                return unwrapEden(await api.api.documents({ id: selectedId }).get()) as DocumentDetail;
+                return unwrap(await api.api.documents({ id: selectedId }).get()) as DocumentDetail;
             } catch {
                 return null;
             }
@@ -139,7 +139,7 @@ export function DocumentBrowser({ initialDocId, initialSection, initialGroupBy, 
             try {
                 const q: Record<string, string> = { q: debouncedSearch };
                 if (activeSpaceId) q.spaceId = activeSpaceId;
-                const results = unwrapEden(await api.api.documents.search.get({ query: q as any })) as {
+                const results = unwrap(await api.api.documents.search.get({ query: q as any })) as {
                     chunkId: string;
                     chunkTitle: string;
                     chunkContent: string;
@@ -184,7 +184,7 @@ export function DocumentBrowser({ initialDocId, initialSection, initialGroupBy, 
             const details: DocumentDetail[] = [];
             for (const id of groupDocIds) {
                 try {
-                    const d = unwrapEden(await api.api.documents({ id }).get()) as DocumentDetail;
+                    const d = unwrap(await api.api.documents({ id }).get()) as DocumentDetail;
                     details.push(d);
                 } catch {}
             }

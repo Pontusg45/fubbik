@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/learn/$pathId")({
     component: LearnPathDetail
@@ -20,7 +20,7 @@ function LearnPathDetail() {
     const queryClient = useQueryClient();
     const [confirmDelete, setConfirmDelete] = useState(false);
     const deletePath = useMutation({
-        mutationFn: async () => unwrapEden(await api.api["learning-paths"]({ id: pathId }).delete()),
+        mutationFn: async () => unwrap(await api.api["learning-paths"]({ id: pathId }).delete()),
         onSuccess: async () => {
             setConfirmDelete(false);
             await queryClient.invalidateQueries({ queryKey: ["learning-paths"] });
@@ -36,12 +36,12 @@ function LearnPathDetail() {
         isError: pathError
     } = useQuery({
         queryKey: ["learning-path", pathId],
-        queryFn: async () => unwrapEden(await api.api["learning-paths"]({ id: pathId }).get())
+        queryFn: async () => unwrap(await api.api["learning-paths"]({ id: pathId }).get())
     });
 
     const { data: allChunks } = useQuery({
         queryKey: ["chunks-for-path"],
-        queryFn: async () => unwrapEden(await api.api.chunks.get({ query: { limit: "1000" } as any })),
+        queryFn: async () => unwrap(await api.api.chunks.get({ query: { limit: "1000" } as any })),
         staleTime: 300_000
     });
 

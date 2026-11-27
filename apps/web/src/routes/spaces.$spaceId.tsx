@@ -4,7 +4,7 @@ import { Blocks, Clock, Network, Tag } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/spaces/$spaceId")({
     component: SpaceDashboard
@@ -15,17 +15,17 @@ function SpaceDashboard() {
 
     const statsQuery = useQuery({
         queryKey: ["space-stats", spaceId],
-        queryFn: async () => unwrapEden(await api.api.stats.get({ query: { spaceId } as any }))
+        queryFn: async () => unwrap(await api.api.stats.get({ query: { spaceId } as any }))
     });
 
     const chunksQuery = useQuery({
         queryKey: ["space-chunks", spaceId],
-        queryFn: async () => unwrapEden(await api.api.chunks.get({ query: { spaceId, limit: "10", sort: "updated" } as any }))
+        queryFn: async () => unwrap(await api.api.chunks.get({ query: { spaceId, limit: "10", sort: "updated" } as any }))
     });
 
     const spaceQuery = useQuery({
         queryKey: ["space", spaceId],
-        queryFn: async () => unwrapEden(await api.api.spaces({ id: spaceId }).get())
+        queryFn: async () => unwrap(await api.api.spaces({ id: spaceId }).get())
     });
 
     const spaceDetail = spaceQuery.data as

@@ -44,4 +44,3 @@ function ChunkDotComponent({ data }: NodeProps) {
 }
 
 export const GraphChunkDot = memo(ChunkDotComponent);
-export default GraphChunkDot;

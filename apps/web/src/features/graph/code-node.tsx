@@ -36,4 +36,3 @@ function CodeNodeComponent({ data }: NodeProps) {
 }
 
 export const CodeNode = memo(CodeNodeComponent);
-export default CodeNode;

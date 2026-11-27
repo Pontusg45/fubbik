@@ -9,7 +9,7 @@ import { PageContainer, PageHeader } from "@/components/ui/page";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/density")({
     component: DensityPage,
@@ -51,7 +51,7 @@ function DensityPage() {
         queryFn: async () => {
             const query: Record<string, string> = {};
             if (spaceId) query.spaceId = spaceId;
-            return unwrapEden(await api.api.density.get({ query }));
+            return unwrap(await api.api.density.get({ query }));
         }
     });
 

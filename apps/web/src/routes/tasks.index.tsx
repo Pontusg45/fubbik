@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/ui/page";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/tasks/")({ component: TasksPage });
 
@@ -30,12 +30,12 @@ function TasksPage() {
 
     const tasksQuery = useQuery({
         queryKey: ["queue-tasks", view],
-        queryFn: async () => unwrapEden(await api.api.tasks.get({ query: { status: view === "active" ? "in_progress" : "completed" } }))
+        queryFn: async () => unwrap(await api.api.tasks.get({ query: { status: view === "active" ? "in_progress" : "completed" } }))
     });
 
     const createTask = useMutation({
         mutationFn: async () =>
-            unwrapEden(
+            unwrap(
                 await api.api.tasks.post({
                     title: title.trim(),
                     description: description.trim() || undefined,
@@ -55,7 +55,7 @@ function TasksPage() {
     });
 
     const completeTask = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api.tasks({ id }).complete.post({})),
+        mutationFn: async (id: string) => unwrap(await api.api.tasks({ id }).complete.post({})),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["queue-tasks"] });
             queryClient.invalidateQueries({ queryKey: ["plans"] });

@@ -71,4 +71,3 @@ function ChunkCardComponent({ data }: NodeProps) {
 }
 
 export const GraphChunkCard = memo(ChunkCardComponent);
-export default GraphChunkCard;

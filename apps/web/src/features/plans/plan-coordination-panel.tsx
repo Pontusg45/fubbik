@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export type { CoordinationBoard, CoordinationClaim, CoordinationRun } from "@fubbik/client";
 
@@ -16,7 +16,7 @@ export function usePlanCoordination(planId: string) {
     const enabled = useFeatureEnabled("coordination") !== false;
     const query = useQuery({
         queryKey: ["plan-coordination", planId],
-        queryFn: async () => unwrapEden(await api.api.plans({ planId }).board.get()),
+        queryFn: async () => unwrap(await api.api.plans({ planId }).board.get()),
         refetchInterval: visible ? 5_000 : false,
         staleTime: 2_000,
         enabled

@@ -1,5 +1,5 @@
 import type { paths } from "./api-types";
-import type { Client, EdenLikeResponse, Query } from "./client-types";
+import type { Client, ApiResponse, Query } from "./client-types";
 import { ApiError, ApiResponseParseError, asNetworkError } from "./errors";
 
 type Method = "get" | "post" | "patch" | "put" | "delete";
@@ -11,7 +11,7 @@ export interface ClientOptions {
     timeoutMs?: number;
 }
 
-export type { EdenLikeResponse };
+export type { ApiResponse };
 
 type PathSegments<P extends string> = P extends `/${infer Head}/${infer Rest}`
     ? [Head, ...PathSegments<`/${Rest}`>]
@@ -39,7 +39,7 @@ async function request(
     body: unknown,
     requestOptions: { query?: Query } | undefined,
     clientOptions: ClientOptions
-): Promise<EdenLikeResponse<unknown>> {
+): Promise<ApiResponse<unknown>> {
     const query = method === "get" ? (body as { query?: Query } | undefined)?.query : requestOptions?.query;
     const payload = method === "get" ? undefined : body;
     const fetcher = clientOptions.fetch ?? globalThis.fetch;
@@ -95,7 +95,7 @@ export function createClient(base: string, options: ClientOptions = {}): Client 
     return make([]) as Client;
 }
 
-export function unwrapResponse<T>(response: EdenLikeResponse<T>): T {
+export function unwrapResponse<T>(response: ApiResponse<T>): T {
     if (response.error) throw new ApiError(response.error.status, response.error.value);
     return response.data as T;
 }

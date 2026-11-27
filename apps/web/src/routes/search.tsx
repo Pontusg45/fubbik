@@ -13,7 +13,7 @@ import { useQueryBuilder } from "@/features/search/use-query-builder";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/search")({
     component: SearchPage,
@@ -63,7 +63,7 @@ function SearchPage() {
 
         void (async () => {
             try {
-                const result = unwrapEden(await api.api.search.parse.get({ query: { q } }));
+                const result = unwrap(await api.api.search.parse.get({ query: { q } }));
                 if (result && Array.isArray((result as any).clauses)) {
                     builder.loadClauses((result as any).clauses);
                 }
@@ -77,7 +77,7 @@ function SearchPage() {
     // Search mutation
     const searchMutation = useMutation({
         mutationFn: async (params: { clauses: typeof builder.clauses; join: "and" | "or"; sort: typeof builder.sort }) => {
-            return unwrapEden(
+            return unwrap(
                 await api.api.search.query.post({
                     clauses: params.clauses,
                     join: params.join,
@@ -129,7 +129,7 @@ function SearchPage() {
     const savedQueriesQuery = useQuery({
         queryKey: ["search-saved", spaceId],
         queryFn: async () => {
-            return unwrapEden(
+            return unwrap(
                 await api.api.search.saved.get({
                     query: { spaceId: spaceId ?? undefined }
                 })
@@ -144,7 +144,7 @@ function SearchPage() {
         async (value: string) => {
             if (!value.trim()) return;
             try {
-                const result = unwrapEden(await api.api.search.parse.get({ query: { q: value } }));
+                const result = unwrap(await api.api.search.parse.get({ query: { q: value } }));
                 if (result && Array.isArray((result as any).clauses) && (result as any).clauses.length > 0) {
                     builder.loadClauses((result as any).clauses);
                 }
@@ -169,7 +169,7 @@ function SearchPage() {
         const name = window.prompt("Save query as:");
         if (!name || !name.trim()) return;
         try {
-            await unwrapEden(
+            await unwrap(
                 await api.api.search.saved.post({
                     name: name.trim(),
                     query: {
@@ -189,7 +189,7 @@ function SearchPage() {
     // Delete a saved query
     async function handleDeleteSavedQuery(id: string) {
         try {
-            await unwrapEden(await api.api.search.saved({ id }).delete());
+            await unwrap(await api.api.search.saved({ id }).delete());
             void queryClient.invalidateQueries({ queryKey: ["search-saved"] });
         } catch {
             // ignore

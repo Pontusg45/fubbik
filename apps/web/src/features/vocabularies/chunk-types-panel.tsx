@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { CHUNK_TYPE_ICONS, resolveChunkTypeIcon, useChunkTypes, type ChunkTypeMeta } from "@/features/vocabularies/use-vocabularies";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { extractMessage } from "./mutation-error";
 
@@ -23,7 +23,7 @@ export function ChunkTypesPanel() {
     const [adding, setAdding] = useState(false);
 
     const createMutation = useMutation({
-        mutationFn: async (body: ChunkTypeCreateBody) => unwrapEden(await api.api["chunk-types"].post(body)),
+        mutationFn: async (body: ChunkTypeCreateBody) => unwrap(await api.api["chunk-types"].post(body)),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["chunk-types"] });
             toast.success("Chunk type added");
@@ -34,7 +34,7 @@ export function ChunkTypesPanel() {
 
     const updateMutation = useMutation({
         mutationFn: async ({ id, body }: { id: string; body: Partial<ChunkTypeCreateBody> }) =>
-            unwrapEden(await api.api["chunk-types"]({ id }).patch(body)),
+            unwrap(await api.api["chunk-types"]({ id }).patch(body)),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["chunk-types"] });
             toast.success("Chunk type updated");
@@ -43,7 +43,7 @@ export function ChunkTypesPanel() {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api["chunk-types"]({ id }).delete()),
+        mutationFn: async (id: string) => unwrap(await api.api["chunk-types"]({ id }).delete()),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["chunk-types"] });
             toast.success("Chunk type deleted");

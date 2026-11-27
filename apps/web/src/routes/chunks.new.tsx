@@ -21,7 +21,7 @@ import { getUser } from "@/functions/get-user";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/chunks/new")({
     component: NewChunk,
@@ -115,7 +115,7 @@ function NewChunk() {
                 return { data: [], error: null };
             }
             const response = await api.api.chunks.get({ query: { search: debouncedTitle, limit: "3" } });
-            const raw = unwrapEden(response) as { chunks?: { id: string; title: string }[] } | null;
+            const raw = unwrap(response) as { chunks?: { id: string; title: string }[] } | null;
             const filtered = raw?.chunks?.filter(c => c.title.toLowerCase() !== debouncedTitle.toLowerCase()).slice(0, 3) ?? [];
             return { data: filtered, error: null };
         },
@@ -173,7 +173,7 @@ function NewChunk() {
                 .filter(Boolean);
             // Rust validates and persists the extended fields along with the
             // core chunk body.
-            const chunk = unwrapEden(
+            const chunk = unwrap(
                 await api.api.chunks.post({
                     title,
                     content,

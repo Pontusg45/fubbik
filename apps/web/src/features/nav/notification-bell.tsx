@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export function NotificationBell() {
     const queryClient = useQueryClient();
@@ -17,7 +17,7 @@ export function NotificationBell() {
         queryKey: ["notifications", "count"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.notifications.count.get());
+                return unwrap(await api.api.notifications.count.get());
             } catch {
                 return { count: 0 };
             }
@@ -29,7 +29,7 @@ export function NotificationBell() {
         queryKey: ["notifications", "list"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.notifications.get({ query: { limit: 10 } }));
+                return unwrap(await api.api.notifications.get({ query: { limit: 10 } }));
             } catch {
                 return [];
             }
@@ -38,7 +38,7 @@ export function NotificationBell() {
 
     const markReadMutation = useMutation({
         mutationFn: async (id: string) => {
-            return unwrapEden(await api.api.notifications({ id }).read.patch());
+            return unwrap(await api.api.notifications({ id }).read.patch());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["notifications"] });
@@ -47,7 +47,7 @@ export function NotificationBell() {
 
     const markAllReadMutation = useMutation({
         mutationFn: async () => {
-            return unwrapEden(await api.api.notifications["read-all"].post());
+            return unwrap(await api.api.notifications["read-all"].post());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["notifications"] });
@@ -56,7 +56,7 @@ export function NotificationBell() {
 
     const deleteMutation = useMutation({
         mutationFn: async (id: string) => {
-            return unwrapEden(await api.api.notifications({ id }).delete());
+            return unwrap(await api.api.notifications({ id }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["notifications"] });

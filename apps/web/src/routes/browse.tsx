@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { AlphabeticalIndex } from "@/features/browse/alphabetical-index";
 import { TagCloud } from "@/features/browse/tag-cloud";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/browse")({
     component: BrowseRoute
@@ -21,12 +21,12 @@ function BrowsePage() {
 
     const chunksQuery = useQuery({
         queryKey: ["browse-chunks"],
-        queryFn: async () => unwrapEden(await api.api.chunks.get({ query: { limit: "1000" } as any }))
+        queryFn: async () => unwrap(await api.api.chunks.get({ query: { limit: "1000" } as any }))
     });
 
     const graphQuery = useQuery({
         queryKey: ["browse-graph-tags"],
-        queryFn: async () => unwrapEden(await api.api.graph.get({ query: {} })),
+        queryFn: async () => unwrap(await api.api.graph.get({ query: {} })),
         enabled: view === "tags"
     });
 

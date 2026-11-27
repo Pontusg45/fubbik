@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export function useFavorites() {
     const queryClient = useQueryClient();
@@ -9,7 +9,7 @@ export function useFavorites() {
     const favoritesQuery = useQuery({
         queryKey: ["favorites"],
         queryFn: async () => {
-            return unwrapEden(await api.api.favorites.get());
+            return unwrap(await api.api.favorites.get());
         }
     });
 
@@ -18,7 +18,7 @@ export function useFavorites() {
 
     const addMutation = useMutation({
         mutationFn: async (chunkId: string) => {
-            return unwrapEden(await api.api.favorites.post({ chunkId }));
+            return unwrap(await api.api.favorites.post({ chunkId }));
         },
         onMutate: async chunkId => {
             await queryClient.cancelQueries({ queryKey: ["favorites"] });
@@ -41,7 +41,7 @@ export function useFavorites() {
 
     const removeMutation = useMutation({
         mutationFn: async (chunkId: string) => {
-            return unwrapEden(await api.api.favorites({ chunkId }).delete());
+            return unwrap(await api.api.favorites({ chunkId }).delete());
         },
         onMutate: async chunkId => {
             await queryClient.cancelQueries({ queryKey: ["favorites"] });

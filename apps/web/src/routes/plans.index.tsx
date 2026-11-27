@@ -11,7 +11,7 @@ import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PlanStatusPill, type PlanStatusValue } from "@/features/plans/plan-status-pill";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type StatusFilter = "active" | "draft" | "ready" | "in_progress" | "completed" | "archived" | "all";
 
@@ -101,7 +101,7 @@ function PlansIndexPage() {
         queryKey: ["spaces"],
         queryFn: async () => {
             try {
-                return (unwrapEden(await api.api.spaces.get()) as Space[]) ?? [];
+                return (unwrap(await api.api.spaces.get()) as Space[]) ?? [];
             } catch {
                 return [];
             }
@@ -124,7 +124,7 @@ function PlansIndexPage() {
                 query.status = statusFilter;
             }
             if (spaceId) query.spaceId = spaceId;
-            const result = unwrapEden(await api.api.plans.get({ query }));
+            const result = unwrap(await api.api.plans.get({ query }));
             return (result as unknown as PlanRow[]) ?? [];
         }
     });
@@ -148,14 +148,13 @@ function PlansIndexPage() {
 
     // Row actions
     const updateMutation = useMutation({
-        mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) =>
-            unwrapEden(await api.api.plans({ id }).patch(body)),
+        mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => unwrap(await api.api.plans({ id }).patch(body)),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ["plans"] }),
         onError: () => toast.error("Failed to update plan")
     });
 
     const duplicateMutation = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api.plans({ id }).duplicate.post()),
+        mutationFn: async (id: string) => unwrap(await api.api.plans({ id }).duplicate.post()),
         onSuccess: created => {
             queryClient.invalidateQueries({ queryKey: ["plans"] });
             toast.success(`Duplicated as "${created.title}"`);
@@ -165,7 +164,7 @@ function PlansIndexPage() {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api.plans({ id }).delete()),
+        mutationFn: async (id: string) => unwrap(await api.api.plans({ id }).delete()),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["plans"] });
             toast.success("Plan deleted");

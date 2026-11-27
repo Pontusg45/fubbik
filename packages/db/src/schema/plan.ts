@@ -1,10 +1,12 @@
 import { relations } from "drizzle-orm";
-import { index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex } from "drizzle-orm/pg-core";
 
 import { user } from "./auth";
 import { chunk } from "./chunk";
+import { agentRun } from "./coordination";
 import { requirement } from "./requirement";
 import { space } from "./space";
+import { workspace } from "./workspace";
 
 /**
  * Plan: the central unit of work. Holds description, linked requirements,
@@ -24,6 +26,7 @@ export const plan = pgTable(
             .notNull()
             .references(() => user.id, { onDelete: "cascade" }),
         spaceId: text("space_id").references(() => space.id, { onDelete: "set null" }),
+        workspaceId: text("workspace_id").references(() => workspace.id, { onDelete: "set null" }),
         createdAt: timestamp("created_at").notNull().defaultNow(),
         updatedAt: timestamp("updated_at")
             .notNull()
@@ -107,6 +110,14 @@ export const planTask = pgTable(
             .notNull()
             .defaultNow()
             .$onUpdate(() => new Date()),
+        /** Project (space) the task touches. */
+        spaceId: text("space_id").references(() => space.id, { onDelete: "set null" }),
+        /** Agent profile the task is meant for. */
+        agentProfile: text("agent_profile"),
+        /** Run that currently owns the task. */
+        assignedRunId: text("assigned_run_id").references((): AnyPgColumn => agentRun.id, { onDelete: "set null" }),
+        /** Path globs the task touches, for overlap detection. */
+        paths: text("paths").array().notNull().default([]),
         /** See plan.metadata — same escape-hatch per task. */
         metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({})
     },

@@ -1,25 +1,22 @@
 {
     "$schema": "https://unpkg.com/knip@5/schema.json",
-    "ignore": [".agents/**", ".claude/**", ".kiro/**"],
-    "ignoreDependencies": ["dotenv"],
+    "ignore": [".agents/**", ".claude/**", ".kiro/**", "integrations/**", "crates/**/tests/fixtures/**"],
+    "ignoreBinaries": ["just", "vsce"],
+    "ignoreExportsUsedInFile": true,
     "workspaces": {
         ".": {
             "ignoreDependencies": ["@fubbik/config", "@fubbik/env"]
         },
         "apps/web": {
-            "entry": ["src/routes/**/*.{ts,tsx}", "src/router.tsx"],
+            "entry": ["src/routes/**/*.{ts,tsx}", "src/router.tsx", "src/components/ui/**/*.{ts,tsx}"],
             "project": ["src/**/*.{ts,tsx}"],
-            "ignoreDependencies": ["@tanstack/router-plugin", "@fontsource-variable/inter", "@tanstack/react-router-with-query"],
-            "ignore": ["src/components/ui/**"]
+            "ignoreDependencies": ["@fontsource-variable/inter"]
         },
         "packages/db": {
-            "project": ["src/**/*.ts"]
+            "project": ["src/**/*.ts", "tests/**/*.ts"]
         },
         "packages/env": {
             "project": ["src/**/*.ts"]
-        },
-        "packages/config": {
-            "ignore": ["**/*"]
         }
     }
 }

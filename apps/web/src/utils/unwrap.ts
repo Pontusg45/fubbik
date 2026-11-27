@@ -1,9 +1,9 @@
 import { ApiError, isNetworkError } from "@/lib/api-errors";
 
 /**
- * Unwrap an Eden or OpenAPI client response, throwing typed errors on failure.
+ * Unwrap an API client response, throwing typed errors on failure.
  */
-export function unwrapEden<TData>(response: { data: TData; error: unknown }): Exclude<TData, { message: string } | null> {
+export function unwrap<TData>(response: { data: TData; error: unknown }): Exclude<TData, { message: string } | null> {
     if (response.error) {
         const err = response.error as { status?: number; value?: unknown };
         if (typeof err.status === "number") {

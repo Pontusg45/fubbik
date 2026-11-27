@@ -8,7 +8,7 @@ import { useMemo } from "react";
 
 import { relationColor } from "@/features/chunks/relation-colors";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface SearchGraphProps {
     chunkIds: string[];
@@ -72,7 +72,7 @@ function SearchGraphInner({ chunkIds, chunks }: SearchGraphProps) {
     const { data: graphData, isLoading } = useQuery({
         queryKey: ["graph", "search-minimap"],
         queryFn: async () => {
-            return unwrapEden(await api.api.graph.get({ query: {} }));
+            return unwrap(await api.api.graph.get({ query: {} }));
         },
         staleTime: 30_000
     });

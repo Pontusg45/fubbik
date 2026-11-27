@@ -5,7 +5,7 @@ import type { ChunkRowChunk } from "@/features/chunks/chunk-row";
 import { getChunkSize } from "@/features/chunks/chunk-size";
 import { usePinnedChunks } from "@/features/chunks/use-pinned-chunks";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 const LIMIT = 20;
 
@@ -42,7 +42,7 @@ export function useChunksData({
         queryKey: ["chunks-list", type, q, sort, tags, after, enrichment, minConnections, spaceId, origin, reviewStatus],
         queryFn: async ({ pageParam = 1 }) => {
             try {
-                return unwrapEden(
+                return unwrap(
                     await api.api.chunks.get({
                         query: {
                             type,
@@ -87,7 +87,7 @@ export function useChunksData({
                         offset: String((pageParam - 1) * LIMIT)
                     }
                 });
-                return unwrapEden(res);
+                return unwrap(res);
             } catch {
                 return null;
             }
@@ -105,7 +105,7 @@ export function useChunksData({
         queryKey: ["tags"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.tags.get());
+                return unwrap(await api.api.tags.get());
             } catch {
                 return [];
             }
@@ -141,7 +141,7 @@ export function useChunksData({
     const [editTitle, setEditTitle] = useState("");
 
     const editMutation = useMutation({
-        mutationFn: async ({ id, title }: { id: string; title: string }) => unwrapEden(await api.api.chunks({ id }).patch({ title })),
+        mutationFn: async ({ id, title }: { id: string; title: string }) => unwrap(await api.api.chunks({ id }).patch({ title })),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ["chunks-list"] })
     });
 
@@ -165,7 +165,7 @@ export function useChunksData({
     const handleChunkHover = (chunkId: string) => {
         queryClient.prefetchQuery({
             queryKey: ["chunk", chunkId],
-            queryFn: async () => unwrapEden(await api.api.chunks({ id: chunkId }).get()),
+            queryFn: async () => unwrap(await api.api.chunks({ id: chunkId }).get()),
             staleTime: 30_000
         });
     };

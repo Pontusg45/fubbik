@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface InlineTagEditorProps {
     tags: Array<{ id: string; name: string }>;
@@ -23,7 +23,7 @@ export function InlineTagEditor({ tags, onUpdate, loading }: InlineTagEditorProp
 
     const { data: allTags } = useQuery({
         queryKey: ["tags"],
-        queryFn: async () => unwrapEden(await api.api.tags.get()) as Array<{ id: string; name: string }>,
+        queryFn: async () => unwrap(await api.api.tags.get()) as Array<{ id: string; name: string }>,
         enabled: editing,
         staleTime: 30_000
     });

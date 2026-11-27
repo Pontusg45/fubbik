@@ -11,7 +11,7 @@ import { Separator } from "@/components/ui/separator";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/timeline")({
     component: TimelinePage,
@@ -61,7 +61,7 @@ function TimelinePage() {
         queryFn: async () => {
             const query: Record<string, string> = { range };
             if (spaceId) query.spaceId = spaceId;
-            return unwrapEden(await api.api.timeline.get({ query }));
+            return unwrap(await api.api.timeline.get({ query }));
         }
     });
 

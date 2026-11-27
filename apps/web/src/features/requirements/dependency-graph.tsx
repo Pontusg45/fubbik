@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface DependencyGraphProps {
     requirementId: string;
@@ -38,7 +38,7 @@ function DependencyGraphInner({ requirementId }: DependencyGraphProps) {
     const { data, isLoading } = useQuery({
         queryKey: ["dependency-graph", requirementId],
         queryFn: async () => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).dependencies.graph.get());
+            return unwrap(await api.api.requirements({ id: requirementId }).dependencies.graph.get());
         }
     });
 

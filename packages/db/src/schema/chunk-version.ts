@@ -19,6 +19,10 @@ export const chunkVersion = pgTable(
         consequences: text("consequences"),
         scope: jsonb("scope").$type<Record<string, string>>(),
         updateTag: text("update_tag"),
+        /** Free-text agent identity from `X-Fubbik-Agent`. */
+        agentLabel: text("agent_label"),
+        /** Coordination run from `X-Fubbik-Run`; no FK so attribution survives run deletion. */
+        agentRunId: text("agent_run_id"),
         createdAt: timestamp("created_at").defaultNow().notNull()
     },
     table => [index("chunk_version_chunkId_idx").on(table.chunkId), index("chunk_version_update_tag_idx").on(table.updateTag)]

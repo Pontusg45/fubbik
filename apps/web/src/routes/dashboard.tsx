@@ -7,7 +7,7 @@ import { StatsBar } from "@/features/dashboard/stats-bar";
 import { UnifiedFeed } from "@/features/dashboard/unified-feed";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/dashboard")({
     component: DashboardPage,
@@ -23,7 +23,7 @@ export const Route = createFileRoute("/dashboard")({
         if (qc) {
             qc.prefetchQuery({
                 queryKey: ["stats"],
-                queryFn: async () => unwrapEden(await api.api.stats.get({ query: {} as any })),
+                queryFn: async () => unwrap(await api.api.stats.get({ query: {} as any })),
                 staleTime: 60_000
             });
         }

@@ -14,7 +14,7 @@ import { SortableRequirementList } from "@/features/requirements/sortable-requir
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/requirements")({
     component: RequirementsPage,
@@ -83,7 +83,7 @@ function RequirementsPage() {
         queryFn: async () => {
             const query: { spaceId?: string } = {};
             if (spaceId) query.spaceId = spaceId;
-            return unwrapEden(await api.api.requirements.stats.get({ query }));
+            return unwrap(await api.api.requirements.stats.get({ query }));
         }
     });
 
@@ -92,7 +92,7 @@ function RequirementsPage() {
         queryFn: async () => {
             const query: { spaceId?: string } = {};
             if (spaceId) query.spaceId = spaceId;
-            return unwrapEden(await api.api["use-cases"].get({ query })) as UseCase[];
+            return unwrap(await api.api["use-cases"].get({ query })) as UseCase[];
         }
     });
 
@@ -144,7 +144,7 @@ function RequirementsPage() {
             if (activeUseCaseIds && activeUseCaseIds.size === 1) {
                 query.useCaseId = activeUseCaseId!;
             }
-            return unwrapEden(await api.api.requirements.get({ query }));
+            return unwrap(await api.api.requirements.get({ query }));
         },
         enabled: activeTab === "requirements"
     });

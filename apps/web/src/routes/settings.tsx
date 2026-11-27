@@ -15,7 +15,7 @@ import { Tabs, TabsContent, TabsList, TabsTab } from "@/components/ui/tabs";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/settings")({
     component: SettingsRoute,
@@ -53,12 +53,12 @@ function UserSettingsTab() {
 
     const { data: settings } = useQuery({
         queryKey: ["settings", "user"],
-        queryFn: async () => unwrapEden(await api.api.settings.user.get()) as Record<string, unknown>
+        queryFn: async () => unwrap(await api.api.settings.user.get()) as Record<string, unknown>
     });
 
     const mutation = useMutation({
         mutationFn: async ({ key, value }: { key: string; value: unknown }) => {
-            return unwrapEden(await api.api.settings.user.patch({ key, value }));
+            return unwrap(await api.api.settings.user.patch({ key, value }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["settings", "user"] });
@@ -172,7 +172,7 @@ function CodebaseSettingsTab() {
         queryKey: ["settings", "codebase", spaceId],
         queryFn: async () => {
             if (!spaceId) return {};
-            return unwrapEden(await api.api.settings.codebase.get({ query: { codebaseId: spaceId } })) as Record<string, unknown>;
+            return unwrap(await api.api.settings.codebase.get({ query: { codebaseId: spaceId } })) as Record<string, unknown>;
         },
         enabled: !!spaceId
     });
@@ -180,7 +180,7 @@ function CodebaseSettingsTab() {
     const mutation = useMutation({
         mutationFn: async ({ key, value }: { key: string; value: unknown }) => {
             if (!spaceId) throw new Error("No space");
-            return unwrapEden(await api.api.settings.codebase.patch({ codebaseId: spaceId, key, value }));
+            return unwrap(await api.api.settings.codebase.patch({ codebaseId: spaceId, key, value }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["settings", "codebase", spaceId] });
@@ -291,12 +291,12 @@ function InstanceSettingsTab() {
 
     const { data: settings } = useQuery({
         queryKey: ["settings", "instance"],
-        queryFn: async () => unwrapEden(await api.api.settings.instance.get()) as Record<string, unknown>
+        queryFn: async () => unwrap(await api.api.settings.instance.get()) as Record<string, unknown>
     });
 
     const mutation = useMutation({
         mutationFn: async ({ key, value }: { key: string; value: unknown }) => {
-            return unwrapEden(await api.api.settings.instance.patch({ key, value }));
+            return unwrap(await api.api.settings.instance.patch({ key, value }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["settings", "instance"] });

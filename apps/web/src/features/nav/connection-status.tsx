@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { isNetworkError } from "@/lib/api-errors";
 import { logApiOriginInDev } from "@/lib/api-origin";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export function ConnectionStatus() {
     useEffect(() => {
@@ -14,7 +14,7 @@ export function ConnectionStatus() {
 
     const health = useQuery({
         queryKey: ["health"],
-        queryFn: async () => unwrapEden(await api.api.health.get()),
+        queryFn: async () => unwrap(await api.api.health.get()),
         refetchInterval: 30_000,
         retry: false
     });

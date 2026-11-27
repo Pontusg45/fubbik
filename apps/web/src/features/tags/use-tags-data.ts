@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import type { Tag, TagType, SortMode } from "./tag-types";
 
@@ -37,7 +37,7 @@ export function useTagsData() {
     // --- Mutations ---
 
     const createTagMutation = useMutation({
-        mutationFn: async (body: { name: string; tagTypeId?: string }) => unwrapEden(await api.api.tags.post(body)),
+        mutationFn: async (body: { name: string; tagTypeId?: string }) => unwrap(await api.api.tags.post(body)),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tags"] });
             toast.success("Tag created");
@@ -49,7 +49,7 @@ export function useTagsData() {
     });
 
     const renameTagMutation = useMutation({
-        mutationFn: async ({ id, name }: { id: string; name: string }) => unwrapEden(await api.api.tags({ id }).patch({ name })),
+        mutationFn: async ({ id, name }: { id: string; name: string }) => unwrap(await api.api.tags({ id }).patch({ name })),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tags"] });
             setRenamingId(null);
@@ -64,7 +64,7 @@ export function useTagsData() {
 
     const assignTypeMutation = useMutation({
         mutationFn: async ({ id, tagTypeId }: { id: string; tagTypeId: string | null }) =>
-            unwrapEden(await api.api.tags({ id }).patch({ tagTypeId })),
+            unwrap(await api.api.tags({ id }).patch({ tagTypeId })),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tags"] });
             toast.success("Tag type updated");
@@ -74,7 +74,7 @@ export function useTagsData() {
 
     const mergeMutation = useMutation({
         mutationFn: async ({ sourceId, targetId }: { sourceId: string; targetId: string }) =>
-            unwrapEden(await api.api.tags.merge.post({ sourceId, targetId })) as { targetId: string; chunkCount: number },
+            unwrap(await api.api.tags.merge.post({ sourceId, targetId })) as { targetId: string; chunkCount: number },
         onSuccess: result => {
             queryClient.invalidateQueries({ queryKey: ["tags"] });
             toast.success(`Merged — target now has ${result.chunkCount} chunks`);
@@ -86,7 +86,7 @@ export function useTagsData() {
     });
 
     const deleteTagMutation = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api.tags({ id }).delete()),
+        mutationFn: async (id: string) => unwrap(await api.api.tags({ id }).delete()),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tags"] });
             toast.success("Tag deleted");
@@ -95,7 +95,7 @@ export function useTagsData() {
     });
 
     const createTagTypeMutation = useMutation({
-        mutationFn: async (body: { name: string; color: string }) => unwrapEden(await api.api["tag-types"].post(body)),
+        mutationFn: async (body: { name: string; color: string }) => unwrap(await api.api["tag-types"].post(body)),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tag-types"] });
             resetTagTypeForm();
@@ -106,7 +106,7 @@ export function useTagsData() {
 
     const updateTagTypeMutation = useMutation({
         mutationFn: async ({ id, body }: { id: string; body: { name?: string; color?: string } }) =>
-            unwrapEden(await api.api["tag-types"]({ id }).patch(body)),
+            unwrap(await api.api["tag-types"]({ id }).patch(body)),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tag-types"] });
             queryClient.invalidateQueries({ queryKey: ["tags"] });
@@ -117,7 +117,7 @@ export function useTagsData() {
     });
 
     const deleteTagTypeMutation = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api["tag-types"]({ id }).delete()),
+        mutationFn: async (id: string) => unwrap(await api.api["tag-types"]({ id }).delete()),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["tag-types"] });
             queryClient.invalidateQueries({ queryKey: ["tags"] });

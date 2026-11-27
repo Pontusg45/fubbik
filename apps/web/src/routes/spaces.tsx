@@ -11,7 +11,7 @@ import { getUser } from "@/functions/get-user";
 import { useApiMutation } from "@/hooks/use-api-mutation";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/spaces")({
     component: SpacesRoute,
@@ -66,7 +66,7 @@ function SpacesPage() {
         string
     >({
         mutationFn: async id => {
-            const result = unwrapEden(await api.api.spaces({ id }).reset.post());
+            const result = unwrap(await api.api.spaces({ id }).reset.post());
             return result as any;
         },
         invalidate: ["spaces", "chunks", "graph", "stats"],

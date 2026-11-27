@@ -12,7 +12,7 @@ import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/
 import { getUser } from "@/functions/get-user";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/matrices")({
     component: MatricesPage,
@@ -55,7 +55,7 @@ function MatricesPage() {
 
     const createMutation = useMutation({
         mutationFn: async (body: { name: string; layer: "invariant" | "contract"; description?: string }) =>
-            unwrapEden(await api.api.matrices.post(body)),
+            unwrap(await api.api.matrices.post(body)),
         onSuccess: data => {
             queryClient.invalidateQueries({ queryKey: ["matrices"] });
             setShowCreate(false);

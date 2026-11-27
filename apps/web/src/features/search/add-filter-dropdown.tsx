@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { FILTER_CATEGORIES, GRAPH_FIELDS } from "./query-types";
 import type { QueryClause } from "./query-types";
@@ -75,7 +75,7 @@ export function AddFilterDropdown({ onAddClause }: AddFilterDropdownProps) {
     const { data: suggestions } = useQuery({
         queryKey: ["search-autocomplete", selectedField, inputValue],
         queryFn: async () =>
-            unwrapEden(
+            unwrap(
                 await api.api.search.autocomplete.get({
                     query: { field: selectedField!, prefix: inputValue }
                 })
@@ -90,7 +90,7 @@ export function AddFilterDropdown({ onAddClause }: AddFilterDropdownProps) {
     const { data: pathSuggestions } = useQuery({
         queryKey: ["search-autocomplete", "near", inputValue],
         queryFn: async () =>
-            unwrapEden(
+            unwrap(
                 await api.api.search.autocomplete.get({
                     query: { field: "near", prefix: inputValue }
                 })

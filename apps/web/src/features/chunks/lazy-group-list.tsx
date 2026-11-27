@@ -9,7 +9,7 @@ import { SkeletonList } from "@/components/ui/skeleton-list";
 import { ChunkRow, type ChunkRowChunk } from "@/features/chunks/chunk-row";
 import { usePinnedChunks } from "@/features/chunks/use-pinned-chunks";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -77,7 +77,7 @@ export function LazyGroupList({
     const groupsQuery = useQuery({
         queryKey: ["chunks-grouped", queryParam, tagTypeId, subQueryParam, subTagTypeId, spaceId, workspaceId, filters],
         queryFn: async () => {
-            return unwrapEden(
+            return unwrap(
                 await api.api.chunks.grouped.get({
                     query: {
                         groupBy: queryParam,
@@ -241,7 +241,7 @@ function GroupChunksList({
     const [editingChunkId, setEditingChunkId] = useState<string | null>(null);
     const [editTitle, setEditTitle] = useState("");
     const editMutation = useMutation({
-        mutationFn: async ({ id, title }: { id: string; title: string }) => unwrapEden(await api.api.chunks({ id }).patch({ title })),
+        mutationFn: async ({ id, title }: { id: string; title: string }) => unwrap(await api.api.chunks({ id }).patch({ title })),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["chunks-group", groupName] });
             queryClient.invalidateQueries({ queryKey: ["chunks-list"] });
@@ -251,7 +251,7 @@ function GroupChunksList({
     const chunksQuery = useInfiniteQuery({
         queryKey: ["chunks-group", groupName, groupBy, tagTypeId, spaceId, workspaceId, sort, filters],
         queryFn: async ({ pageParam = 0 }) => {
-            return unwrapEden(
+            return unwrap(
                 await api.api.chunks.grouped({ groupName }).chunks.get({
                     query: {
                         groupBy,
@@ -308,7 +308,7 @@ function GroupChunksList({
             // Rust's `GET /api/chunks/{id}` is flat and lacks the enriched
             // `{ chunk, connections, ... }` shape the detail page (which reads
             // this same cache key) needs — see the "chunks" note in `@/utils/api`.
-            queryFn: async () => unwrapEden(await api.api.chunks({ id: chunkId }).get()),
+            queryFn: async () => unwrap(await api.api.chunks({ id: chunkId }).get()),
             staleTime: 30_000
         });
     };

@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { FileDetailPanel } from "../file-detail-panel";
 import { buildTree, FileTree } from "../file-tree";
@@ -78,7 +78,7 @@ export function StepPreview({
         const run = async () => {
             setLoading(true);
             try {
-                const raw = unwrapEden(
+                const raw = unwrap(
                     await api.api.chunks["import-docs"].preview.post({
                         files: selectedFiles.map(f => ({ path: f.path, content: f.content })),
                         spaceId

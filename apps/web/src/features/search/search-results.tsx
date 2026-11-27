@@ -13,7 +13,7 @@ import { useFeatureEnabled } from "@/features/nav/use-capabilities";
 import { PathView } from "@/features/search/path-view";
 import { SearchGraph } from "@/features/search/search-graph";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface GraphContext {
     hopDistance?: number;
@@ -121,7 +121,7 @@ function SearchBulkActionBar({ selectedIds, onClear }: BulkActionBarProps) {
     const reqSearchQuery = useQuery({
         queryKey: ["requirements", "search-bulk", reqSearch],
         queryFn: async () => {
-            const result = unwrapEden(await api.api.requirements.get({ query: { search: reqSearch, limit: "10" } }));
+            const result = unwrap(await api.api.requirements.get({ query: { search: reqSearch, limit: "10" } }));
             return result.requirements;
         },
         enabled: requirementsEnabled !== false && showReqSearch && reqSearch.trim().length > 0
@@ -171,7 +171,7 @@ function SearchBulkActionBar({ selectedIds, onClear }: BulkActionBarProps) {
 
     async function handleLinkRequirement(req: { id: string; title: string }) {
         try {
-            const result = unwrapEden(await api.api.requirements({ id: req.id }).get());
+            const result = unwrap(await api.api.requirements({ id: req.id }).get());
             linkRequirementMutation.mutate({ reqId: req.id, existingChunkIds: result.chunks.map(c => c.id) });
         } catch {
             linkRequirementMutation.mutate({ reqId: req.id, existingChunkIds: [] });

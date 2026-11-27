@@ -1,3 +1,4 @@
+import type { components } from "@fubbik/client/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Bot, Check, Copy, Pencil, Trash2, X } from "lucide-react";
@@ -18,8 +19,7 @@ import { validateSteps, type StepRow, type StepError } from "@/features/requirem
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import type { components } from "@/utils/api-types";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type UpdateRequirementBody = components["schemas"]["UpdateRequirementBody"];
 
@@ -89,14 +89,14 @@ function RequirementDetail() {
         queryFn: async () => {
             const query: { spaceId?: string } = {};
             if (spaceId) query.spaceId = spaceId;
-            return unwrapEden(await api.api["use-cases"].get({ query })) as Array<{ id: string; name: string }>;
+            return unwrap(await api.api["use-cases"].get({ query })) as Array<{ id: string; name: string }>;
         },
         enabled: editing
     });
 
     const statusMutation = useMutation({
         mutationFn: async (status: Status) => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).status.patch({ status }));
+            return unwrap(await api.api.requirements({ id: requirementId }).status.patch({ status }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["requirement", requirementId] });
@@ -108,7 +108,7 @@ function RequirementDetail() {
 
     const reviewMutation = useMutation({
         mutationFn: async (reviewStatus: "reviewed" | "approved") => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).patch({ reviewStatus }));
+            return unwrap(await api.api.requirements({ id: requirementId }).patch({ reviewStatus }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["requirement", requirementId] });
@@ -119,7 +119,7 @@ function RequirementDetail() {
 
     const deleteMutation = useMutation({
         mutationFn: async () => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).delete());
+            return unwrap(await api.api.requirements({ id: requirementId }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["requirements"] });
@@ -141,12 +141,12 @@ function RequirementDetail() {
             if (stepsChanged) body.steps = editSteps.map(s => ({ keyword: s.keyword, text: s.text.trim() }));
 
             if (Object.keys(body).length > 0) {
-                await unwrapEden(await api.api.requirements({ id: requirementId }).patch(body));
+                await unwrap(await api.api.requirements({ id: requirementId }).patch(body));
             }
 
             const chunksChanged = JSON.stringify([...editChunkIds].sort()) !== JSON.stringify(chunks.map(c => c.id).sort());
             if (chunksChanged) {
-                await unwrapEden(await api.api.requirements({ id: requirementId }).chunks.put({ chunkIds: editChunkIds }));
+                await unwrap(await api.api.requirements({ id: requirementId }).chunks.put({ chunkIds: editChunkIds }));
             }
         },
         onSuccess: () => {
@@ -182,7 +182,7 @@ function RequirementDetail() {
 
     async function handleExport(format: "gherkin" | "vitest" | "markdown") {
         try {
-            const result = unwrapEden(await api.api.requirements({ id: requirementId }).export.get({ query: { format } }));
+            const result = unwrap(await api.api.requirements({ id: requirementId }).export.get({ query: { format } }));
             await navigator.clipboard.writeText(result);
             toast.success(`${format.charAt(0).toUpperCase() + format.slice(1)} copied to clipboard`);
         } catch {

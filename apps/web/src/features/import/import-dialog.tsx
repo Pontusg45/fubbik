@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface FileEntry {
     path: string;
@@ -40,14 +40,14 @@ export function ImportDocsDialog() {
 
     const { data: spaces } = useQuery({
         queryKey: ["spaces"],
-        queryFn: async () => unwrapEden(await api.api.spaces.get()),
+        queryFn: async () => unwrap(await api.api.spaces.get()),
         staleTime: 60_000
     });
 
     type ImportResult = { created: number; skipped: number; errors: Array<{ path: string; error: string }> };
     const importMutation = useMutation({
         mutationFn: async (payload: { files: FileEntry[]; spaceId: string }) => {
-            const result = unwrapEden(
+            const result = unwrap(
                 await api.api.chunks["import-docs"].post({
                     files: payload.files,
                     spaceId: payload.spaceId

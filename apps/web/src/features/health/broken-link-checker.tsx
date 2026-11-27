@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardPanel } from "@/components/ui/card";
 import { PageLoading } from "@/components/ui/page";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 const KNOWN_ROUTES = [
     "/",
@@ -91,7 +91,7 @@ export function BrokenLinkChecker() {
     const chunksQuery = useQuery({
         queryKey: ["chunks-link-check"],
         queryFn: async () => {
-            const res = unwrapEden(await api.api.chunks.get({ query: { limit: "500" } }));
+            const res = unwrap(await api.api.chunks.get({ query: { limit: "500" } }));
             return (res.chunks ?? []) as Array<{ id: string; title: string; content: string }>;
         },
         staleTime: 120_000
