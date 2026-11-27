@@ -11,9 +11,9 @@ import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "@/c
 import { Input } from "@/components/ui/input";
 import { PageContainer, PageLoading } from "@/components/ui/page";
 import { Textarea } from "@/components/ui/textarea";
+import { getUser } from "@/features/auth/get-user";
 import { CellPanel } from "@/features/matrices/cell-panel";
 import { MatrixGrid, type Dimension, type Rule, type ViewCell } from "@/features/matrices/matrix-grid";
-import { getUser } from "@/functions/get-user";
 import { useApiListQuery, useApiQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";

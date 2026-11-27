@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Suspense, lazy } from "react";
 
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 
 const SavedGraphView = lazy(() => import("@/features/graph/saved-graph-view"));
 

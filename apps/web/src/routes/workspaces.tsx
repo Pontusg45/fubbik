@@ -11,7 +11,7 @@ import { Card, CardPanel } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/ui/page";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 import { useApiListQuery, useApiQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";

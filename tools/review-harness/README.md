@@ -95,4 +95,4 @@ marks a check that is over its baseline `FAIL`. Violations of a check within a n
 
 Compiled checks and rule-file rules run together and are listed together. Compiled checks need the crate built from source (a fork, or a local
 checkout); installing from git gives you only the rule-file mode. See
-[Extending fubbik](../../docs/extending.md#add-a-review-check).
+[Extending fubbik](../../docs/guide/development/extending.md#add-a-review-check).

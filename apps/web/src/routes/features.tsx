@@ -17,8 +17,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/ui/page";
+import { getUser } from "@/features/auth/get-user";
 import { useActiveFeatures } from "@/features/feature-flags/use-active-features";
-import { getUser } from "@/functions/get-user";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";

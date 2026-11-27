@@ -3,9 +3,9 @@ import { Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { PageContainer, PageHeader } from "@/components/ui/page";
+import { getUser } from "@/features/auth/get-user";
 import { ImportQuickMode } from "@/features/import/quick-mode";
 import { ImportWizard } from "@/features/import/wizard";
-import { getUser } from "@/functions/get-user";
 
 export const Route = createFileRoute("/import")({
     component: ImportPage,

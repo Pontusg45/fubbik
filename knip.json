@@ -1,6 +1,6 @@
 {
     "$schema": "https://unpkg.com/knip@5/schema.json",
-    "ignore": [".agents/**", ".claude/**", ".kiro/**", "integrations/**", "crates/**/tests/fixtures/**"],
+    "ignore": [".agents/**", ".claude/**", ".kiro/**", "apps/raycast/**", "crates/**/tests/fixtures/**"],
     "ignoreBinaries": ["just", "vsce"],
     "ignoreExportsUsedInFile": true,
     "workspaces": {

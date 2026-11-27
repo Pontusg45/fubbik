@@ -2,8 +2,8 @@ import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { ExternalLink, Globe, Book } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { getUser } from "@/features/auth/get-user";
 import { DocumentBrowser } from "@/features/documents/document-browser";
-import { getUser } from "@/functions/get-user";
 import { apiUrl } from "@/lib/api-origin";
 
 export const Route = createFileRoute("/docs")({

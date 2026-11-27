@@ -27,7 +27,7 @@
         "**/*.gen.ts",
         ".sqlx/**",
         "docs/**",
-        "integrations/raycast/**",
+        "apps/raycast/**",
         "**/*.md",
         "openapi.json",
         "apps/web/src/utils/api-types.ts",

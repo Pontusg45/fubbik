@@ -20,4 +20,4 @@ message = "arktype is allowed only in apps/web/src/features/auth/ and packages/e
 allow = ["apps/web/src/features/auth/", "packages/env/"]
 
 # Not expressible here: `given-when-then` (every test body carries // Given, // When and // Then comments).
-# It is multi-line structure, so it is a compiled check in `crates/review-harness/src/checks/given_when_then.rs`.
+# It is multi-line structure, so it is a compiled check in `tools/review-harness/src/checks/given_when_then.rs`.

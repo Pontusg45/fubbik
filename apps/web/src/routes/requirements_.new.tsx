@@ -8,11 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { getUser } from "@/features/auth/get-user";
 import { ChunkLinker } from "@/features/requirements/chunk-linker";
 import { StepBuilder } from "@/features/requirements/step-builder";
 import { validateSteps, type Keyword, type StepRow, type StepError } from "@/features/requirements/validation";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 

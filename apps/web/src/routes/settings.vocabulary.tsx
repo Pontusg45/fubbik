@@ -3,9 +3,9 @@ import { Library } from "lucide-react";
 
 import { PageContainer, PageHeader } from "@/components/ui/page";
 import { Separator } from "@/components/ui/separator";
+import { getUser } from "@/features/auth/get-user";
 import { ChunkTypesPanel } from "@/features/vocabularies/chunk-types-panel";
 import { ConnectionRelationsPanel } from "@/features/vocabularies/connection-relations-panel";
-import { getUser } from "@/functions/get-user";
 
 export const Route = createFileRoute("/settings/vocabulary")({
     component: VocabularyPage,

@@ -3,7 +3,6 @@
 ## Prerequisites
 
 - Node.js v22+
-- Bun runtime
 - pnpm package manager
 - Rust (toolchain pinned in `rust-toolchain.toml`) and `just`
 - Docker (the test adapter supplies PostgreSQL 18, pgvector, AGE, and ICU)
@@ -24,13 +23,16 @@
 fubbik/
 ├── apps/
 │   ├── web/         # Frontend (TanStack Router + React, Vite SPA)
-│   └── vscode/      # VS Code extension
+│   ├── vscode/      # VS Code extension
+│   ├── desktop/     # GPUI desktop app (own cargo workspace)
+│   └── raycast/     # Raycast extension (npm, outside the pnpm workspace)
 ├── packages/
 │   ├── client/      # Generated OpenAPI client and wire contracts
-│   ├── db/          # Legacy Drizzle schema reference (Studio, Rust test fixtures)
-│   ├── env/         # Environment validation
+│   ├── db/          # Read-only Drizzle reference schema (Studio)
+│   ├── env/         # Web environment validation
 │   └── config/      # Shared TypeScript config
-├── crates/          # Rust API, database, CLI and core libraries
+├── crates/          # Rust API, database, CLI, MCP and core libraries (what ships)
+├── tools/
 │   ├── kit/         # `fk` terminal CLI
 │   └── review-harness/  # Review linting tool (rules in `review-rules.toml`)
 ├── agents/          # Authored skills, commands and MCP config for AI agents
@@ -119,7 +121,8 @@ is building.
 | `just rust-test-fast`  | Database-free Rust library checks |
 | `just test-changed`    | Test changed crates + reverse deps |
 | `pnpm kill:all`        | Free ports 3000 + 3001  |
-| `pnpm service:start`   | Start via launchd       |
+| `just service-start`   | Start via launchd (macOS) |
+| `pnpm knip`            | Find unused files, exports and deps |
 
 ## Code Style
 

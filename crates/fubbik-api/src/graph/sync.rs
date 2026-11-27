@@ -2,7 +2,7 @@
 //!
 //! Ports `legacy/api/src/matrices/graph-sync.ts`, with two deliberate
 //! divergences recorded in
-//! `docs/superpowers/specs/2026-08-26-rust-phase-4a-design.md`:
+//! `docs/archive/superpowers/specs/2026-08-26-rust-phase-4a-design.md`:
 //!
 //! 1. Its own interval variable, `BEHAVIOR_GRAPH_SYNC_INTERVAL_HOURS`. Node
 //!    gates this job behind `STALENESS_SCAN_INTERVAL_HOURS`

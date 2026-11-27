@@ -16,7 +16,7 @@ Four commands that read the fubbik desktop app (`apps/desktop`) through its MCP 
 This folder is not part of the pnpm workspace; Raycast extensions use npm.
 
 ```sh
-cd integrations/raycast
+cd apps/raycast
 npm install
 npm run dev      # ray develop: adds the extension to Raycast while it runs
 ```

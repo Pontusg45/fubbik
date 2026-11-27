@@ -2,10 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { ErrorBoundary } from "@/components/error-boundary";
 import { PageContainer } from "@/components/ui/page";
+import { getUser } from "@/features/auth/get-user";
 import { ActivePlanCard } from "@/features/dashboard/active-plan-card";
 import { StatsBar } from "@/features/dashboard/stats-bar";
 import { UnifiedFeed } from "@/features/dashboard/unified-feed";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 

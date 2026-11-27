@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getUser } from "@/features/auth/get-user";
 import { ChunkLinker } from "@/features/requirements/chunk-linker";
 import { DependencyGraph } from "@/features/requirements/dependency-graph";
 import { DependencySection } from "@/features/requirements/dependency-section";
@@ -17,7 +18,6 @@ import { RequirementPlans } from "@/features/requirements/requirement-plans";
 import { StepBuilder } from "@/features/requirements/step-builder";
 import { validateSteps, type StepRow, type StepError } from "@/features/requirements/validation";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 

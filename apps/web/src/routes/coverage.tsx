@@ -6,9 +6,9 @@ import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardPanel, CardTitle } from "@/components/ui/card";
+import { getUser } from "@/features/auth/get-user";
 import { TraceabilityContent } from "@/features/coverage/traceability-content";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 

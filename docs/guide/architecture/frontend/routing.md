@@ -31,6 +31,7 @@ const { data } = useQuery({
 
 Mutations use `useMutation` with optimistic updates and cache invalidation.
 
-## Server-Side Rendering
+## Rendering
 
-TanStack Start provides SSR via `entry-server.ts`. Initial page loads are server-rendered, then hydrated on the client.
+The app is client-rendered: there is no SSR. The Rust server serves `index.html` for every non-API path (history fallback), and the
+router takes over in the browser.

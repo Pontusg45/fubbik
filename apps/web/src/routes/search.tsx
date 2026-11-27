@@ -5,13 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { getUser } from "@/features/auth/get-user";
 import { AddFilterDropdown } from "@/features/search/add-filter-dropdown";
 import { FilterPills } from "@/features/search/filter-pills";
 import { QueryInput } from "@/features/search/query-input";
 import { SearchResults } from "@/features/search/search-results";
 import { useQueryBuilder } from "@/features/search/use-query-builder";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 

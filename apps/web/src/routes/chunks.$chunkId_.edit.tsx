@@ -10,13 +10,13 @@ import { Card, CardPanel } from "@/components/ui/card";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { getUser } from "@/features/auth/get-user";
 import { isValidGlob, validateChunkContent, type ApplyToRow, type FileRefRow } from "@/features/chunks/chunk-form-model";
 import { DraftIndicator } from "@/features/chunks/draft-indicator";
 import { loadDraft, useAutosave } from "@/features/chunks/use-autosave";
 import { MarkdownEditor } from "@/features/editor/markdown-editor";
 import { useActiveFeatures } from "@/features/feature-flags/use-active-features";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
-import { getUser } from "@/functions/get-user";
 // Rust serves the enriched detail shape and accepts the extended PATCH body,
 // including tags and alternatives. The related writes take the same bare
 // `{pattern, note}` / `{path, anchor, relation}` arrays Node does. Those two

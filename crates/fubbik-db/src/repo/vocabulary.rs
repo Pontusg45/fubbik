@@ -21,7 +21,7 @@
 //! as `settings::get_all_codebase_settings` / `set_codebase_setting`).
 //!
 //! `category` is `text NOT NULL` with **no** Postgres check constraint or
-//! enum type (`packages/db/src/migrations/0000_baseline.sql:356`) — the
+//! enum type (`crates/fubbik-db/tests/fixtures/drizzle-migrations/0000_baseline.sql:356`) — the
 //! only constraint on it is Elysia's `t.Union` of six literals in the
 //! route schema (`legacy/api/src/vocabulary/routes.ts:7-14`). That *is*
 //! a genuine input constraint (unlike, say, `notification.type`, which has

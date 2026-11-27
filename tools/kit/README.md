@@ -67,5 +67,5 @@ Exposes agent material to Claude Code with relative symlinks, run from anywhere 
 
 ## Library
 
-The commands live in the `kit` library (`crates/kit/src`), one module per command, if you want to reuse them from Rust. To add a command,
-see [Extending fubbik](../../docs/extending.md#add-an-fk-subcommand).
+The commands live in the `kit` library (`tools/kit/src`), one module per command, if you want to reuse them from Rust. To add a command,
+see [Extending fubbik](../../docs/guide/development/extending.md#add-an-fk-subcommand).

@@ -7,18 +7,18 @@ What you can build on, and what may move under you. If you track upstream, stay 
 ### Add a review check
 
 The `review_harness::Check` trait and the `review-rules.toml` format are stable. Most rules are one regex: add a `[[rule]]` table to
-`review-rules.toml`. For anything a pattern cannot express, implement `Check` in `crates/review-harness/src/checks/`, add the module, and
-list it in `all()` in `crates/review-harness/src/checks/mod.rs`. Details are in
-[`crates/review-harness/README.md`](../crates/review-harness/README.md).
+`review-rules.toml`. For anything a pattern cannot express, implement `Check` in `tools/review-harness/src/checks/`, add the module, and
+list it in `all()` in `tools/review-harness/src/checks/mod.rs`. Details are in
+[`tools/review-harness/README.md`](../../../tools/review-harness/README.md).
 
 ### Add an `fk` subcommand
 
-`fk` subcommands are stable. In `crates/kit`:
+`fk` subcommands are stable. In `tools/kit`:
 
-1. Add a module under `crates/kit/src/` and declare it in `crates/kit/src/lib.rs`. Return a serializable outcome so `--json` works, and
+1. Add a module under `tools/kit/src/` and declare it in `tools/kit/src/lib.rs`. Return a serializable outcome so `--json` works, and
    make any destructive action opt-in or confirmed, with a `--dry-run` where it makes sense.
-2. Add a variant to the `Command` enum in `crates/kit/src/main.rs` and a match arm in `run`.
-3. Add tests under `crates/kit/tests/`.
+2. Add a variant to the `Command` enum in `tools/kit/src/main.rs` and a match arm in `run`.
+3. Add tests under `tools/kit/tests/`.
 
 ### Add a feature group to `fubbik.toml`
 

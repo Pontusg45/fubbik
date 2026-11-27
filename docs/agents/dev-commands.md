@@ -28,9 +28,9 @@ Reference for CLAUDE.md. Read when you need a command not listed there (DB, serv
 - `pnpm kill:all` — kill both (calls `fk port kill`)
 - `fk sync` (fast-forward only), `fk push` (asks before pushing), `fk branch <name>`, `fk port kill <port>` (listeners only),
   `fk agents link [--dry-run]` ((re)creates the `.claude/skills/` symlinks from `agents/skills/` and `agents/project/skills/`, and the
-  `.claude/commands` link to `agents/commands/`) — built from `crates/kit`, run with `cargo run -q -p kit -- <cmd>`
+  `.claude/commands` link to `agents/commands/`) — built from `tools/kit`, run with `cargo run -q -p kit -- <cmd>`
 
 ## Local Development with Caddy
 
-Optional HTTPS via a Caddy reverse proxy: see [docs/guide/operations/local-https.md](docs/guide/operations/local-https.md).
+Optional HTTPS via a Caddy reverse proxy: see [docs/guide/operations/local-https.md](../guide/operations/local-https.md).
 

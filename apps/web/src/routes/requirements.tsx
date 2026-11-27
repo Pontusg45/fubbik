@@ -7,12 +7,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { SkeletonList } from "@/components/ui/skeleton-list";
+import { getUser } from "@/features/auth/get-user";
 import { TraceabilityContent } from "@/features/coverage/traceability-content";
 import { BulkActions } from "@/features/requirements/bulk-actions";
 import { SidebarFilters } from "@/features/requirements/sidebar-filters";
 import { SortableRequirementList } from "@/features/requirements/sortable-requirement-list";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 

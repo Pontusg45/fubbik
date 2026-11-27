@@ -7,7 +7,7 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardPanel } from "@/components/ui/card";
 import { PageContainer, PageHeader, PageLoading } from "@/components/ui/page";
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 import { api } from "@/utils/api";
 import { unwrap } from "@/utils/unwrap";
 
