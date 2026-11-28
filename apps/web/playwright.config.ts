@@ -51,7 +51,7 @@ export default defineConfig({
             }
         },
         {
-            command: "bun run vite dev",
+            command: "pnpm exec vite dev",
             port: 3001,
             reuseExistingServer: false,
             timeout: 90_000,

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BookOpen, CheckSquare, Compass, Database, FileText, Lightbulb, Scale, StickyNote, Wrench, type LucideIcon } from "lucide-react";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 /**
  * Thin client hooks over /api/chunk-types and /api/connection-relations.
@@ -40,8 +40,7 @@ export interface ConnectionRelationMeta {
 export function useChunkTypes(spaceId?: string) {
     return useQuery({
         queryKey: ["chunk-types", spaceId ?? null],
-        queryFn: async () =>
-            unwrapEden(await api.api["chunk-types"].get({ query: spaceId ? { spaceId } : ({} as never) })) as ChunkTypeMeta[],
+        queryFn: async () => unwrap(await api.api["chunk-types"].get({ query: spaceId ? { spaceId } : ({} as never) })) as ChunkTypeMeta[],
         staleTime: STALE_FOREVER,
         gcTime: STALE_FOREVER
     });
@@ -51,9 +50,7 @@ export function useConnectionRelations(spaceId?: string) {
     return useQuery({
         queryKey: ["connection-relations", spaceId ?? null],
         queryFn: async () =>
-            unwrapEden(
-                await api.api["connection-relations"].get({ query: spaceId ? { spaceId } : ({} as never) })
-            ) as ConnectionRelationMeta[],
+            unwrap(await api.api["connection-relations"].get({ query: spaceId ? { spaceId } : ({} as never) })) as ConnectionRelationMeta[],
         staleTime: STALE_FOREVER,
         gcTime: STALE_FOREVER
     });
@@ -101,42 +98,6 @@ export function useChunkTypeMeta(typeSlug: string | null | undefined, spaceId?: 
         displayOrder: 999,
         builtIn: false
     };
-}
-
-export function useRelationMeta(relationSlug: string | null | undefined, spaceId?: string): ConnectionRelationMeta {
-    const { data } = useConnectionRelations(spaceId);
-    const slug = relationSlug ?? "related_to";
-    const match = data?.find(r => r.id === slug);
-    if (match) return match;
-    return {
-        id: slug,
-        label: slug.replace(/_/g, " "),
-        description: null,
-        arrowStyle: "solid",
-        direction: "forward",
-        color: "#6b7280",
-        inverseOfId: null,
-        displayOrder: 999,
-        builtIn: false
-    };
-}
-
-export function useRelationColor(relationSlug: string | null | undefined, spaceId?: string): string {
-    return useRelationMeta(relationSlug, spaceId).color;
-}
-
-/**
- * Given a forward-direction relation slug, returns the catalog row for its inverse
- * (if one is registered via inverse_of_id). Used on chunk detail to render incoming
- * edges with the inverse label — e.g., "depends_on" shown as "required_by" on the
- * target chunk's page. Returns null for bidirectional or unlinked relations.
- */
-export function useInverseRelationMeta(relationSlug: string | null | undefined, spaceId?: string): ConnectionRelationMeta | null {
-    const { data } = useConnectionRelations(spaceId);
-    if (!relationSlug || !data) return null;
-    const forward = data.find(r => r.id === relationSlug);
-    if (!forward?.inverseOfId) return null;
-    return data.find(r => r.id === forward.inverseOfId) ?? null;
 }
 
 /**

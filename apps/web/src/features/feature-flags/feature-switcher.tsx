@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { useActiveFeatures } from "./use-active-features";
 
@@ -28,7 +28,7 @@ function FeatureSwitcherMenu() {
 
     const { data: features } = useQuery({
         queryKey: ["features"],
-        queryFn: async () => unwrapEden(await api.api.features.get({ query: {} })),
+        queryFn: async () => unwrap(await api.api.features.get({ query: {} })),
         staleTime: 60_000
     });
 

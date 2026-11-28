@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/ui/page";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { getUser } from "@/features/auth/get-user";
 import { TagPill } from "@/features/tags/tag-pill";
 import type { Tag, SortMode } from "@/features/tags/tag-types";
 import { useTagsData } from "@/features/tags/use-tags-data";
-import { getUser } from "@/functions/get-user";
 
 export const Route = createFileRoute("/tags")({
     component: TagsPage,

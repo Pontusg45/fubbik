@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 function Dot() {
     return <span className="text-muted-foreground/40 select-none">·</span>;
@@ -10,19 +10,19 @@ function Dot() {
 export function StatsBar() {
     const statsQuery = useQuery({
         queryKey: ["stats"],
-        queryFn: async () => unwrapEden(await api.api.stats.get({ query: {} as any }))
+        queryFn: async () => unwrap(await api.api.stats.get({ query: {} as any }))
     });
 
     const proposalsQuery = useQuery({
         queryKey: ["proposals-count"],
-        queryFn: async () => unwrapEden(await api.api.proposals.count.get()),
+        queryFn: async () => unwrap(await api.api.proposals.count.get()),
         staleTime: 30_000,
         refetchInterval: 60_000
     });
 
     const staleQuery = useQuery({
         queryKey: ["stale-count"],
-        queryFn: async () => unwrapEden(await api.api.chunks.stale.count.get({ query: {} })),
+        queryFn: async () => unwrap(await api.api.chunks.stale.count.get({ query: {} })),
         refetchInterval: 5 * 60 * 1000
     });
 

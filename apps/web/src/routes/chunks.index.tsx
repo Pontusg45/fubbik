@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PromptDialog } from "@/components/prompt-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { getUser } from "@/features/auth/get-user";
 import { ChunksResults } from "@/features/chunks/chunks-results";
 import { ChunksToolbar } from "@/features/chunks/chunks-toolbar";
 import { useBulkChunkOperations } from "@/features/chunks/use-bulk-chunk-operations";
@@ -15,7 +16,6 @@ import { useSavedFilters } from "@/features/chunks/use-saved-filters";
 import { ImportDocsDialog } from "@/features/import/import-dialog";
 import { ShortcutHint } from "@/features/nav/shortcut-hint";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 
 export const Route = createFileRoute("/chunks/")({
     component: ChunksList,

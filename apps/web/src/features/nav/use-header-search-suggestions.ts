@@ -5,7 +5,7 @@ import { FILTER_CATEGORIES } from "@/features/search/query-types";
 import type { QueryClause } from "@/features/search/query-types";
 import type { RecentQuery } from "@/hooks/use-recent-queries";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import type { SuggestionKind } from "./header-search-dropdown";
 
@@ -68,7 +68,7 @@ export function useHeaderSearchSuggestions(
                         : null;
             if (!acField) return [];
             try {
-                const result = unwrapEden(
+                const result = unwrap(
                     await api.api.search.autocomplete.get({
                         query: { field: acField, prefix } as any
                     })
@@ -86,7 +86,7 @@ export function useHeaderSearchSuggestions(
         queryKey: ["header-search-chunks", prefix],
         queryFn: async () => {
             try {
-                const result = unwrapEden(
+                const result = unwrap(
                     await api.api.search.autocomplete.get({
                         query: { field: "chunk", prefix } as any
                     })

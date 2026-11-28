@@ -1,6 +1,10 @@
-# Database tests
+# @fubbik/db
 
-Run the PostgreSQL integration tests against the dedicated test adapter:
+Read-only **Drizzle reference schema** for the PostgreSQL database. It exists for `pnpm db:studio` and as typed
+documentation of the tables. It does not own the schema: change the schema with a sqlx migration in
+`crates/fubbik-db/migrations/` and then update `src/schema/` to match.
+
+`pnpm --filter @fubbik/db test` checks that this schema and the Rust migrations agree:
 
 ```sh
 ./scripts/test/rust-test-db.sh start
@@ -8,8 +12,9 @@ pnpm --filter @fubbik/db test
 ./scripts/test/rust-test-db.sh stop
 ```
 
-The adapter provides PostgreSQL 18, pgvector, and Apache AGE. Vitest creates a uniquely named database, applies the committed Rust SQL migrations, supplies that connection to every worker, and drops the database after the run. It never migrates the database named by the application’s `DATABASE_URL`.
+Vitest creates a uniquely named database on the test server, applies every committed migration, compares its tables
+with `src/schema/`, and drops the database. Known, intended differences live in `SCHEMA_DRIFT_ALLOWLIST`
+(`src/schema-parity.ts`). It never touches the database named by the application's `DATABASE_URL`.
 
-To use another **test** PostgreSQL server with database creation privileges, set `FUBBIK_TEST_DATABASE_URL`. The default is `postgres://postgres:password@localhost:5434/postgres`. With Apache AGE installed, the graph integration tests run as well.
-
-`pnpm test` includes these integration tests, so start the adapter first. Turborepo does not cache this package’s test results. CI starts and stops the same adapter.
+Set `FUBBIK_TEST_DATABASE_URL` to use another test server with database-creation rights (default
+`postgres://postgres:password@localhost:5434/postgres`).

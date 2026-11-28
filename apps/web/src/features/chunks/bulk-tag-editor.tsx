@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel, DialogFooter } from "@/components/ui/dialog";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface BulkTagEditorProps {
     chunkIds: string[];
@@ -33,7 +33,7 @@ export function BulkTagEditor({ chunkIds, open, onOpenChange }: BulkTagEditorPro
     // Fetch all available tags for autocomplete
     const tagsQuery = useQuery<Array<{ id: string; name: string }>>({
         queryKey: ["tags-all"],
-        queryFn: async () => unwrapEden(await api.api.tags.get()) as Array<{ id: string; name: string }>,
+        queryFn: async () => unwrap(await api.api.tags.get()) as Array<{ id: string; name: string }>,
         enabled: open
     });
 
@@ -47,7 +47,7 @@ export function BulkTagEditor({ chunkIds, open, onOpenChange }: BulkTagEditorPro
             const results = await Promise.all(
                 chunkIds.map(async id => {
                     try {
-                        const data = unwrapEden(await api.api.chunks({ id }).get());
+                        const data = unwrap(await api.api.chunks({ id }).get());
                         return data;
                     } catch {
                         return null;

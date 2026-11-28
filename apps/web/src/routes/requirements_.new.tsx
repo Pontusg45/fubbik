@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { getUser } from "@/features/auth/get-user";
 import { ChunkLinker } from "@/features/requirements/chunk-linker";
 import { StepBuilder } from "@/features/requirements/step-builder";
 import { validateSteps, type Keyword, type StepRow, type StepError } from "@/features/requirements/validation";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/requirements_/new")({
     component: NewRequirement,
@@ -64,7 +64,7 @@ function NewRequirement() {
                 description: aiDescription.trim()
             };
             if (spaceId) body.spaceId = spaceId;
-            const result = unwrapEden(await api.api.ai["structure-requirement"].post(body)) as {
+            const result = unwrap(await api.api.ai["structure-requirement"].post(body)) as {
                 steps: Array<{ keyword: Keyword; text: string }>;
             };
             return result;
@@ -86,7 +86,7 @@ function NewRequirement() {
             try {
                 const query: { spaceId?: string } = {};
                 if (spaceId) query.spaceId = spaceId;
-                const result = unwrapEden(await api.api["use-cases"].get({ query })) as Array<{ id: string; name: string }>;
+                const result = unwrap(await api.api["use-cases"].get({ query })) as Array<{ id: string; name: string }>;
                 return result ?? [];
             } catch {
                 return [];
@@ -132,7 +132,7 @@ function NewRequirement() {
             if (spaceId) body.spaceId = spaceId;
             if (useCaseId) body.useCaseId = useCaseId;
 
-            const result = unwrapEden(await api.api.requirements.post(body));
+            const result = unwrap(await api.api.requirements.post(body));
 
             // Link chunks if any selected
             if (selectedChunkIds.length > 0) {

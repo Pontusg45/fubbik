@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type Chunk = { id: string; title: string };
 export type LearningPath = { id: string; title: string; description: string | null; chunkIds: string[] };
@@ -20,7 +20,7 @@ export function LearningPathForm({ path }: { path?: LearningPath }) {
     const [filter, setFilter] = useState("");
     const chunksQuery = useQuery({
         queryKey: ["learning-path-chunks"],
-        queryFn: async () => unwrapEden(await api.api.chunks.get({ query: { limit: "1000" } }))
+        queryFn: async () => unwrap(await api.api.chunks.get({ query: { limit: "1000" } }))
     });
     const chunks = (chunksQuery.data?.chunks ?? []) as Chunk[];
     const byId = new Map(chunks.map(chunk => [chunk.id, chunk]));
@@ -30,8 +30,8 @@ export function LearningPathForm({ path }: { path?: LearningPath }) {
         mutationFn: async () => {
             const body = { title: title.trim(), description: description.trim(), chunkIds };
             return path
-                ? unwrapEden(await api.api["learning-paths"]({ id: path.id }).patch(body))
-                : unwrapEden(await api.api["learning-paths"].post(body));
+                ? unwrap(await api.api["learning-paths"]({ id: path.id }).patch(body))
+                : unwrap(await api.api["learning-paths"].post(body));
         },
         onSuccess: async saved => {
             await queryClient.invalidateQueries({ queryKey: ["learning-paths"] });

@@ -9,7 +9,7 @@ import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 const PAGE_SIZE = 20;
 
@@ -34,7 +34,7 @@ function NotesPage() {
         queryKey: ["notes", spaceId, debouncedSearch],
         initialPageParam: 0,
         queryFn: async ({ pageParam }) =>
-            unwrapEden(
+            unwrap(
                 await api.api.chunks.get({
                     query: {
                         type: "note",

@@ -4,7 +4,6 @@
     "private": true,
     "type": "module",
     "exports": {
-        "./server": "./src/server.ts",
         "./web": "./src/web.ts"
     },
     "scripts": {
@@ -13,12 +12,11 @@
     },
     "dependencies": {
         "@t3-oss/env-core": "^0.13.10",
-        "arktype": "catalog:",
-        "dotenv": "catalog:"
+        "arktype": "catalog:"
     },
     "devDependencies": {
         "@fubbik/config": "workspace:*",
-        "@types/bun": "catalog:",
+        "@types/node": "catalog:",
         "typescript": "catalog:"
     }
 }

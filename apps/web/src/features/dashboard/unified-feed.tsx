@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -115,7 +115,7 @@ function KindBadge({ kind, action }: { kind: FeedKind; action?: string }) {
 
 function ProposalActions({ proposalId, onUpdate }: { proposalId: string; onUpdate: () => void }) {
     const approveMutation = useMutation({
-        mutationFn: async () => unwrapEden(await api.api.proposals({ proposalId }).approve.post({})),
+        mutationFn: async () => unwrap(await api.api.proposals({ proposalId }).approve.post({})),
         onSuccess: () => {
             toast.success("Proposal approved");
             onUpdate();
@@ -124,7 +124,7 @@ function ProposalActions({ proposalId, onUpdate }: { proposalId: string; onUpdat
     });
 
     const rejectMutation = useMutation({
-        mutationFn: async () => unwrapEden(await api.api.proposals({ proposalId }).reject.post({})),
+        mutationFn: async () => unwrap(await api.api.proposals({ proposalId }).reject.post({})),
         onSuccess: () => {
             toast.success("Proposal rejected");
             onUpdate();
@@ -168,18 +168,18 @@ export function UnifiedFeed() {
         queryKey: ["proposals-pending-feed"],
         // Bridge through `unknown`: the client's inferred shape (Date fields, a narrower `changes`
         // type) doesn't structurally overlap the local `ProposalData` shape used for rendering.
-        queryFn: async () => unwrapEden(await api.api.proposals.get({ query: { status: "pending" } })) as unknown as ProposalData[]
+        queryFn: async () => unwrap(await api.api.proposals.get({ query: { status: "pending" } })) as unknown as ProposalData[]
     });
 
     const staleQuery = useQuery({
         queryKey: ["stale-flags-feed"],
-        queryFn: async () => unwrapEden(await api.api.chunks.stale.get({ query: { limit: 10 } })) as StaleData[]
+        queryFn: async () => unwrap(await api.api.chunks.stale.get({ query: { limit: 10 } })) as StaleData[]
     });
 
     const activityQuery = useQuery({
         queryKey: ["activity-feed"],
         queryFn: async () =>
-            unwrapEden(await api.api.activity.get({ query: { limit: "20" } as any })) as ActivityData[] | { activities: ActivityData[] }
+            unwrap(await api.api.activity.get({ query: { limit: "20" } as any })) as ActivityData[] | { activities: ActivityData[] }
     });
 
     const invalidateProposals = () => {

@@ -77,5 +77,5 @@ docker compose up -d
 
 - **pg_trgm indexes:** PG18 changed collation handling. The `REINDEX` ensures trigram indexes for fuzzy search are correct.
 - **pgvector HNSW index:** The reindex also covers the embedding index.
-- **Drizzle migrations:** The entrypoint runs `drizzle-kit migrate` on startup.
+- **Migrations:** The server applies pending sqlx migrations when it connects.
 - **New PG18 features available:** `uuidv7()`, virtual generated columns, `RETURNING OLD/NEW`, async I/O.

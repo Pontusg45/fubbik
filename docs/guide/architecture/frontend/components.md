@@ -32,7 +32,7 @@ Reusable components in `apps/web/src/components/ui/`:
 
 | Layer      | Technology           |
 | ---------- | -------------------- |
-| Framework  | TanStack Start (SSR) |
+| Framework  | TanStack Router SPA on Vite |
 | Styling    | Tailwind CSS         |
 | UI Library | shadcn-ui (base-ui)  |
 | API Client | Rust OpenAPI client  |

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export type Feature = "plans" | "requirements" | "matrices" | "coordination" | "learning_paths" | "overlays" | "ai";
 
@@ -47,7 +47,7 @@ export async function fetchCapabilities(
     get: () => Promise<{ data: unknown; error: unknown }> = () => api.api.capabilities.get()
 ): Promise<Set<string> | null> {
     try {
-        const { features } = unwrapEden(await get()) as { features: string[] };
+        const { features } = unwrap(await get()) as { features: string[] };
         return Array.isArray(features) ? new Set<string>(features) : null;
     } catch {
         return null;

@@ -11,7 +11,7 @@ requirements, behavior matrices). Used by humans (web UI, graph) and machines (C
 - **The repo is public (github Pontusg45/fubbik). Always ask before pushing.** Never run `git push` (or force-push) without explicit
   user confirmation.
 - Schema changes: add a migration to `crates/fubbik-db/migrations/` (sqlx, applied on connect; there is no `db:push`). `packages/db`
-  Drizzle is a read-only reference schema and does not own the schema.
+  Drizzle is a read-only reference schema and does not own the schema; mirror new columns/tables there (its parity test fails otherwise).
 - Do not hand-edit generated files: `openapi.json` (`cargo run -q -p fubbik -- openapi > openapi.json`), then
   `packages/client/src/api-types.ts` (`pnpm gen:api`). Regenerate after changing routes/DTOs.
 - UI is shadcn on **@base-ui/react**: use the `render` prop, NOT Radix `asChild`. `DropdownMenuSeparator`/`DropdownMenuLabel` are plain
@@ -30,7 +30,7 @@ requirements, behavior matrices). Used by humans (web UI, graph) and machines (C
 - Backend: one Rust binary `fubbik` (`crates/fubbik`) = server + CLI + MCP server. axum + utoipa (OpenAPI), sqlx, Postgres 18
   (pgvector, pg_trgm, Apache AGE), Ollama only for AI (`crates/fubbik-ai`).
 - Web: TanStack Router client-rendered SPA on Vite (`apps/web`, dev port 3001, proxies `/api` to the API on 3000), tailwind, shadcn,
-  @xyflow/react. API client generated into `packages/client`; `unwrapEden` helper names are legacy (Eden is no longer used).
+  @xyflow/react. API client generated into `packages/client`; unwrap responses with `unwrap` (`apps/web/src/utils/unwrap.ts`).
 - Auth: Rust server implements better-auth-compatible endpoints and verifies better-auth session cookies; web uses the better-auth client.
 
 ## Layout
@@ -39,12 +39,14 @@ requirements, behavior matrices). Used by humans (web UI, graph) and machines (C
 apps/web/        Vite SPA (routes/, features/, components/ui/)
 apps/vscode/     VS Code extension (standalone, HTTP only)
 apps/desktop/    GPUI desktop app (own cargo workspace; runs the API in-process on its own PostgreSQL)
-packages/        client (generated OpenAPI client), db (Drizzle ref + scripts), env (arktype), config
-crates/          fubbik (binary), fubbik-api, fubbik-db, fubbik-core, fubbik-contracts, fubbik-config, fubbik-ai,
-                 fubbik-cli, fubbik-mcp, kit (`fk`), review-harness
+apps/raycast/    Raycast extension (npm + ray, outside the pnpm workspace)
+packages/        client (generated OpenAPI client), db (read-only Drizzle ref schema), env (web env, arktype), config
+crates/          what ships: fubbik (binary), fubbik-api, fubbik-db, fubbik-core, fubbik-contracts, fubbik-config,
+                 fubbik-ai, fubbik-cli, fubbik-mcp
+tools/           dev tools in the same cargo workspace: kit (`fk`), review-harness
 agents/          authored skills, commands, MCP config for AI agents (.claude/skills and .claude/commands symlink here)
 scripts/         test/ and release/ scripts
-docs/            guide/, adr/, operations/, plans/, superpowers/, agents/ (reference docs for agents)
+docs/            guide/ (user + dev guide), adr/ (decisions), agents/ (reference docs for agents), archive/ (old plans)
 ```
 
 ## Commands
@@ -57,9 +59,9 @@ docs/            guide/, adr/, operations/, plans/, superpowers/, agents/ (refer
 - Test (TS): `pnpm test` (turbo, vitest); web e2e: `pnpm test:e2e`
 - Test (Rust): `just rust-test` (full suite against the test DB; `just rust-test-db-start` / `just rust-test-db-stop`),
   `just rust-test-fast` (`cargo fmt --check` plus DB-free crates), `just test-changed` (changed crates plus reverse deps)
-- Lint: `pnpm lint` (`pnpm lint:fix` to fix); Format: `pnpm fmt` (write) / `pnpm fmt:check`; Workspace repo hygiene: `pnpm sherif`
+- Lint: `pnpm lint` (`pnpm lint:fix` to fix); Format: `pnpm fmt` (write) / `pnpm fmt:check`; Workspace repo hygiene: `pnpm sherif`; dead code: `pnpm knip`
 - Typecheck: `pnpm run check-types`
-- Full CI locally: `pnpm ci` (check-types, lint, test, build, fmt:check, sherif) or `just ci` (also starts the Rust test DB);
+- Full CI locally: `pnpm ci` (check-types, lint, test, build, fmt:check, sherif, knip) or `just ci` (also starts the Rust test DB);
   `pnpm ci:fix` auto-fixes
 - Seed sample data: `pnpm seed` (`cargo run --locked -p fubbik -- seed`)
 - Run the CLI from source: `cargo run -q -p fubbik -- <command>` (`--help` is the reference)
@@ -79,8 +81,9 @@ docs/            guide/, adr/, operations/, plans/, superpowers/, agents/ (refer
 - `cli-reference.md` - `fubbik` CLI command overview. Read when adding or changing CLI commands.
 - `seed-ollama-env.md` - seed scenarios/modules, Ollama behavior and failure modes, all env vars. Read for seed, AI/embedding or config work.
 - `dev-commands.md` - remaining commands (db, launchd services, `fk` kit tool, Caddy). Read when you need one not listed above.
-- Existing: `docs/guide/` (user guide, incl. `operations/local-https.md`), `docs/adr/` (decisions), `apps/desktop/README.md` (built-in
-  server, MCP), `agents/README.md` (agent skills/commands).
+- Existing: `docs/guide/` (user guide, incl. `operations/local-https.md`, `development/forking.md`), `docs/adr/` (decisions: check
+  before re-litigating structure, e.g. ADR 0005 on crate layout), `CONTEXT.md` (domain glossary), `apps/desktop/README.md` (built-in
+  server, MCP), `agents/README.md` (agent skills/commands). `docs/archive/` holds shipped plans: history, not reference.
 
 ## Maintenance
 

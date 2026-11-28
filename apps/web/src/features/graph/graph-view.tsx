@@ -560,7 +560,7 @@ function GraphViewInner() {
     );
 }
 
-export function GraphView() {
+function GraphView() {
     return (
         <ReactFlowProvider>
             <GraphViewInner />

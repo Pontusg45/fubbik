@@ -1,4 +1,4 @@
-import type { Client } from "./api-client-types";
+import type { Client } from "@fubbik/client";
 
 // `Client` is built from `BuildNode<"">`, so it already includes the "api"
 // segment as its root child — no synthetic wrapper needed.

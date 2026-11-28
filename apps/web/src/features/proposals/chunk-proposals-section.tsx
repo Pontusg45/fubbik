@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { ProposalCard, type Proposal } from "./proposal-card";
 
@@ -16,7 +16,7 @@ export function ChunkProposalsSection({ chunkId }: ChunkProposalsSectionProps) {
         // Bridge through `unknown`: the client's inferred shape doesn't structurally overlap
         // the local `Proposal` shape used for rendering.
         queryFn: async () =>
-            unwrapEden(await api.api.chunks({ id: chunkId }).proposals.get({ query: { status: "pending" } })) as unknown as Proposal[]
+            unwrap(await api.api.chunks({ id: chunkId }).proposals.get({ query: { status: "pending" } })) as unknown as Proposal[]
     });
 
     const proposals = proposalsQuery.data ?? [];

@@ -19,7 +19,8 @@ just rust-test-fast      # cargo fmt --check + the database-free crates
 just rust-test           # full Rust suite against the PG18 + pgvector + AGE test adapter
 just test-changed        # only crates changed since main, plus reverse deps (--dry-run to preview; needs jq)
 pnpm run check-types     # tsgo across the TS packages
-pnpm lint                # oxlint (web: also scripts/check-legacy-api.mjs)
+pnpm lint                # oxlint
+pnpm knip                # unused files, exports and dependencies (part of pnpm ci)
 cargo run -q -p review-harness -- run   # repo convention checks (review-rules.toml)
 ```
 
@@ -164,7 +165,7 @@ Order after an API change: Rust compiles → `openapi.json` → `pnpm gen:api` �
 
 `fubbik.toml` switches whole groups (`plans`, `requirements`, `matrices`, `coordination`, `learning_paths`, `overlays`, `ai`). A route in
 an existing group goes in that group's `if switches.enabled(Feature::...)` block in `router()` (`crates/fubbik-api/src/lib.rs`), not
-in the always-on block. A new group touches every surface (the full checklist is `docs/extending.md`, "Add a feature group"):
+in the always-on block. A new group touches every surface (the full checklist is `docs/guide/development/extending.md`, "Add a feature group"):
 
 1. `crates/fubbik-config/src/lib.rs`: a `Feature` variant, `Feature::ALL`, `key()`, and `requires()` if it depends on another group.
 2. `crates/fubbik-api/src/lib.rs`: wrap its routers in `if switches.enabled(Feature::X)`. In `crates/fubbik/src/main.rs`, gate its
@@ -214,17 +215,18 @@ Shared UI   apps/web/src/components/ui/            PageContainer/PageHeader/Page
 ```
 
 Data goes through the generated client: `api` (`src/utils/api.ts`, `createClient` from `@fubbik/client`) with paths that mirror the
-URL, unwrapped by `unwrapEden` (`src/utils/eden.ts`), inside TanStack Query. The name is historical: Eden itself is gone. From
+URL, unwrapped by `unwrap` (`src/utils/unwrap.ts`), inside TanStack Query. Types come from `@fubbik/client` and
+`@fubbik/client/types` directly. From
 `features/chunks/use-favorites.ts`:
 
 ```ts
 const favoritesQuery = useQuery({
     queryKey: ["favorites"],
-    queryFn: async () => unwrapEden(await api.api.favorites.get())
+    queryFn: async () => unwrap(await api.api.favorites.get())
 });
 
 const removeMutation = useMutation({
-    mutationFn: async (chunkId: string) => unwrapEden(await api.api.favorites({ chunkId }).delete()),
+    mutationFn: async (chunkId: string) => unwrap(await api.api.favorites({ chunkId }).delete()),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["favorites"] })
 });
 ```

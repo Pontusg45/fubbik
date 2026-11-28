@@ -22,10 +22,9 @@ Copy the environment file and configure:
 cp .env.example .env
 ```
 
-Push the database schema and seed sample data:
+Seed sample data (the server and seed apply the SQL migrations when they connect, so there is no separate schema step):
 
 ```bash
-pnpm db:push
 pnpm seed
 ```
 

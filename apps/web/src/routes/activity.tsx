@@ -8,10 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { PageContainer, PageHeader } from "@/components/ui/page";
 import { Separator } from "@/components/ui/separator";
+import { getUser } from "@/features/auth/get-user";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/activity")({
     component: ActivityPage,
@@ -103,7 +103,7 @@ function ActivityPage() {
             const query: Record<string, string> = { limit: "50" };
             if (spaceId) query.spaceId = spaceId;
             if (entityTypeFilter) query.entityType = entityTypeFilter;
-            return unwrapEden(await api.api.activity.get({ query }));
+            return unwrap(await api.api.activity.get({ query }));
         }
     });
 

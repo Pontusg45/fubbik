@@ -162,10 +162,10 @@ async fn check_connect_against_legacy_drizzle_database(scratch_url: &str) -> Res
         .await
         .map_err(|e| format!("install extensions required by Drizzle: {e}"))?;
     for migration in [
-        include_str!("../../../packages/db/src/migrations/0000_baseline.sql"),
-        include_str!("../../../packages/db/src/migrations/0001_seed_builtin_catalogs.sql"),
-        include_str!("../../../packages/db/src/migrations/0003_connection_weight.sql"),
-        include_str!("../../../packages/db/src/migrations/0004_codebase_to_space.sql"),
+        include_str!("fixtures/drizzle-migrations/0000_baseline.sql"),
+        include_str!("fixtures/drizzle-migrations/0001_seed_builtin_catalogs.sql"),
+        include_str!("fixtures/drizzle-migrations/0003_connection_weight.sql"),
+        include_str!("fixtures/drizzle-migrations/0004_codebase_to_space.sql"),
     ] {
         sqlx::raw_sql(migration)
             .execute(&legacy_pool)
@@ -175,9 +175,7 @@ async fn check_connect_against_legacy_drizzle_database(scratch_url: &str) -> Res
     // PostgreSQL rejects multiple CREATE INDEX CONCURRENTLY statements sent
     // as one implicit transaction, so execute this migration statement by
     // statement as Drizzle's migration runner does.
-    for statement in
-        include_str!("../../../packages/db/src/migrations/0002_graph_indexes.sql").split(';')
-    {
+    for statement in include_str!("fixtures/drizzle-migrations/0002_graph_indexes.sql").split(';') {
         if !statement.trim().is_empty() {
             sqlx::query(statement)
                 .execute(&legacy_pool)

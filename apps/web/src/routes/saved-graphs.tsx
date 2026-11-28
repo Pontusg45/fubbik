@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type SavedGraph = { id: string; name: string; description: string | null; chunkIds: string[] };
 type Chunk = { id: string; title: string };
@@ -29,11 +29,11 @@ function SavedGraphsPage() {
 
     const graphsQuery = useQuery({
         queryKey: ["saved-graphs", spaceId],
-        queryFn: async () => unwrapEden(await api.api["saved-graphs"].get({ query: spaceId ? { spaceId } : {} })) as SavedGraph[]
+        queryFn: async () => unwrap(await api.api["saved-graphs"].get({ query: spaceId ? { spaceId } : {} })) as SavedGraph[]
     });
     const chunksQuery = useQuery({
         queryKey: ["saved-graph-chunks", spaceId],
-        queryFn: async () => unwrapEden(await api.api.chunks.get({ query: { limit: "1000", ...(spaceId ? { codebaseId: spaceId } : {}) } }))
+        queryFn: async () => unwrap(await api.api.chunks.get({ query: { limit: "1000", ...(spaceId ? { codebaseId: spaceId } : {}) } }))
     });
     const chunks = (chunksQuery.data?.chunks ?? []) as Chunk[];
     const selected = new Set(chunkIds);
@@ -43,7 +43,7 @@ function SavedGraphsPage() {
 
     const createGraph = useMutation({
         mutationFn: async () =>
-            unwrapEden(
+            unwrap(
                 await api.api["saved-graphs"].post({
                     name: name.trim(),
                     description: description.trim(),
@@ -61,7 +61,7 @@ function SavedGraphsPage() {
         onError: () => toast.error("Could not save graph")
     });
     const renameGraph = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api["saved-graphs"]({ id }).patch({ name: editName.trim() })),
+        mutationFn: async (id: string) => unwrap(await api.api["saved-graphs"]({ id }).patch({ name: editName.trim() })),
         onSuccess: async () => {
             setEditing(null);
             await queryClient.invalidateQueries({ queryKey: ["saved-graphs"] });
@@ -70,7 +70,7 @@ function SavedGraphsPage() {
         onError: () => toast.error("Could not rename graph")
     });
     const deleteGraph = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api["saved-graphs"]({ id }).delete()),
+        mutationFn: async (id: string) => unwrap(await api.api["saved-graphs"]({ id }).delete()),
         onSuccess: async () => {
             setDeleting(null);
             await queryClient.invalidateQueries({ queryKey: ["saved-graphs"] });

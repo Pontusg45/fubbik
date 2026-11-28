@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { PlanCoordinationPanel, type CoordinationBoard } from "./plan-coordination-panel";
 
@@ -52,7 +52,7 @@ export function PlanActivitySidebar({
         queryKey: ["plan-activity", planId],
         queryFn: async () => {
             try {
-                return (unwrapEden(await api.api.plans({ id: planId }).activity.get()) as ActivityRow[]) ?? [];
+                return (unwrap(await api.api.plans({ id: planId }).activity.get()) as ActivityRow[]) ?? [];
             } catch {
                 return [];
             }

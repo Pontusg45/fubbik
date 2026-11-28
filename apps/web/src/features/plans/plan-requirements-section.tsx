@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export interface PlanRequirementsSectionProps {
     planId: string;
@@ -31,7 +31,7 @@ function PlanRequirementsSectionBody({ planId, requirements, onUpdate }: PlanReq
         queryKey: ["plan-requirements-detail", reqIds],
         queryFn: async () => {
             if (reqIds.length === 0) return [];
-            const res = unwrapEden(await api.api.requirements.get({ query: {} }));
+            const res = unwrap(await api.api.requirements.get({ query: {} }));
             return res.requirements.filter(r => reqIds.includes(r.id));
         }
     });
@@ -39,7 +39,7 @@ function PlanRequirementsSectionBody({ planId, requirements, onUpdate }: PlanReq
     const searchQuery = useQuery({
         queryKey: ["requirements-search", pickerQuery],
         queryFn: async () => {
-            const res = unwrapEden(await api.api.requirements.get({ query: {} }));
+            const res = unwrap(await api.api.requirements.get({ query: {} }));
             const all = res.requirements;
             if (!pickerQuery) return all.slice(0, 10);
             return all.filter(r => r.title.toLowerCase().includes(pickerQuery.toLowerCase())).slice(0, 10);
@@ -48,7 +48,7 @@ function PlanRequirementsSectionBody({ planId, requirements, onUpdate }: PlanReq
     });
 
     const addMutation = useMutation({
-        mutationFn: async (requirementId: string) => unwrapEden(await api.api.plans({ id: planId }).requirements.post({ requirementId })),
+        mutationFn: async (requirementId: string) => unwrap(await api.api.plans({ id: planId }).requirements.post({ requirementId })),
         onSuccess: () => {
             setPickerOpen(false);
             setPickerQuery("");
@@ -57,8 +57,7 @@ function PlanRequirementsSectionBody({ planId, requirements, onUpdate }: PlanReq
     });
 
     const removeMutation = useMutation({
-        mutationFn: async (requirementId: string) =>
-            unwrapEden(await api.api.plans({ id: planId }).requirements({ requirementId }).delete()),
+        mutationFn: async (requirementId: string) => unwrap(await api.api.plans({ id: planId }).requirements({ requirementId }).delete()),
         onSuccess: () => onUpdate()
     });
 

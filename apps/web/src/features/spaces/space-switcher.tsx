@@ -11,7 +11,7 @@ import {
     DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { useActiveSpace } from "./use-active-space";
 
@@ -20,13 +20,13 @@ export function SpaceSwitcher() {
 
     const { data: spaces } = useQuery({
         queryKey: ["spaces"],
-        queryFn: async () => unwrapEden(await api.api.spaces.get()),
+        queryFn: async () => unwrap(await api.api.spaces.get()),
         staleTime: 60_000 // spaces rarely change
     });
 
     const { data: workspaces } = useQuery({
         queryKey: ["workspaces"],
-        queryFn: async () => unwrapEden(await api.api.workspaces.get()),
+        queryFn: async () => unwrap(await api.api.workspaces.get()),
         staleTime: 60_000 // workspaces rarely change
     });
 

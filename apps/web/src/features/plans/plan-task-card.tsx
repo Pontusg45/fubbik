@@ -6,7 +6,7 @@ import { useEffect, useState, type HTMLAttributes } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import type { CoordinationClaim } from "./plan-coordination-panel";
 import type { TaskDependency } from "./plan-tasks-section";
@@ -97,12 +97,12 @@ export function PlanTaskCard({
 
     const updateMutation = useMutation({
         mutationFn: async (patch: Record<string, unknown>) =>
-            unwrapEden(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).patch(patch)),
+            unwrap(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).patch(patch)),
         onSuccess: () => onUpdate()
     });
 
     const deleteMutation = useMutation({
-        mutationFn: async () => unwrapEden(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).delete()),
+        mutationFn: async () => unwrap(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).delete()),
         onSuccess: () => onUpdate()
     });
 
@@ -112,13 +112,13 @@ export function PlanTaskCard({
 
     const addDependencyMutation = useMutation({
         mutationFn: async (dependsOnTaskId: string) =>
-            unwrapEden(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).dependencies.post({ dependsOnTaskId })),
+            unwrap(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).dependencies.post({ dependsOnTaskId })),
         onSuccess: () => onUpdate()
     });
 
     const removeDependencyMutation = useMutation({
         mutationFn: async (depId: string) =>
-            unwrapEden(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).dependencies({ depId }).delete()),
+            unwrap(await api.api.plans({ id: planId }).tasks({ taskId: task.id }).dependencies({ depId }).delete()),
         onSuccess: () => onUpdate()
     });
 

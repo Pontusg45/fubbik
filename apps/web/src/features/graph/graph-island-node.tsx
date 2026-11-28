@@ -83,4 +83,3 @@ function IslandNodeComponent({ data }: NodeProps) {
 }
 
 export const GraphIslandNode = memo(IslandNodeComponent);
-export default GraphIslandNode;

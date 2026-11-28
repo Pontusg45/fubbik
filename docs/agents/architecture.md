@@ -4,8 +4,7 @@ Reference for CLAUDE.md. Read when changing backend/frontend structure, auth, th
 
 ## Tech Stack
 
-- **Runtime**: one Rust binary, `fubbik` (`crates/fubbik`), for the server, CLI and MCP server; Vite for the web app; bun for a few
-  `packages/db` scripts
+- **Runtime**: one Rust binary, `fubbik` (`crates/fubbik`), for the server, CLI and MCP server; Vite for the web app
 - **Package Manager**: pnpm (TypeScript workspaces) + cargo (Rust workspace, `crates/*`)
 - **Task runner**: `just` (`Justfile`); the root `package.json` scripts delegate to it or to turbo
 
@@ -17,8 +16,8 @@ Reference for CLAUDE.md. Read when changing backend/frontend structure, auth, th
 - UI Library: shadcn-ui (built on @base-ui/react — uses `render` prop, NOT `asChild`)
 - Graph: @xyflow/react (React Flow)
 - API Client: the generated OpenAPI client in `packages/client` (`@fubbik/client`). `apps/web/src/utils/api.ts` builds it with
-  `createClient`; its types come from `openapi.json` via `pnpm gen:api`. It keeps an Eden-shaped `{ data, error }` response, which is why
-  helpers are still named `unwrapEden` (`apps/web/src/utils/eden.ts`). Eden treaty itself is no longer used.
+  `createClient`; its types come from `openapi.json` via `pnpm gen:api`. Calls return `{ data, error }`; `unwrap`
+  (`apps/web/src/utils/unwrap.ts`) throws a typed `ApiError` on failure. Import types from `@fubbik/client` / `@fubbik/client/types`.
 - Validation: arktype, in the sign-in and sign-up forms (`apps/web/src/features/auth/`) and in `packages/env`
 
 ### Backend
@@ -36,7 +35,8 @@ Reference for CLAUDE.md. Read when changing backend/frontend structure, auth, th
 - Database: postgres (v18)
 - Schema authority: the sqlx migrations embedded from `crates/fubbik-db/migrations/` (`sqlx::migrate!`), applied when the server or seed
   connects
-- Drizzle: `packages/db` keeps a reference Drizzle schema for `pnpm db:studio` (Drizzle Studio); it does not own the schema
+- Drizzle: `packages/db` keeps a reference Drizzle schema for `pnpm db:studio` (Drizzle Studio); it does not own the schema.
+  `pnpm --filter @fubbik/db test` (needs the test DB) fails when it drifts from the migrations; update it after adding a migration
 - Extensions: pgvector 0.8.2 (embeddings), pg_trgm (fuzzy text search), Apache AGE (graph projection). The compose image is built from
   `docker/postgres/Dockerfile`
 - Where it runs locally: by default the desktop app's built-in server (its own PostgreSQL 18 cluster in

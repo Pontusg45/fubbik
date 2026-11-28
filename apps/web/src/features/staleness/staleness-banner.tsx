@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type StaleFlag = {
     id: string;
@@ -44,12 +44,12 @@ export function StalenessBanner({ chunkId }: { chunkId: string }) {
 
     const staleQuery = useQuery({
         queryKey: ["stale-flags"],
-        queryFn: async () => unwrapEden(await api.api.chunks.stale.get({ query: {} })) as StaleFlag[],
+        queryFn: async () => unwrap(await api.api.chunks.stale.get({ query: {} })) as StaleFlag[],
         staleTime: 60_000
     });
 
     const dismissMutation = useMutation({
-        mutationFn: async (flagId: string) => unwrapEden(await api.api.chunks({ id: flagId })["dismiss-staleness"].post()),
+        mutationFn: async (flagId: string) => unwrap(await api.api.chunks({ id: flagId })["dismiss-staleness"].post()),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["stale-flags"] });
             queryClient.invalidateQueries({ queryKey: ["stale-count"] });

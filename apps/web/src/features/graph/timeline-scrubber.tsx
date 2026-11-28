@@ -38,5 +38,3 @@ export function TimelineScrubber({ earliest, latest, onTimeChange, isPlaying, on
         </div>
     );
 }
-
-export default TimelineScrubber;

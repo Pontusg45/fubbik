@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
 
 import { ApiError } from "@/lib/api-errors";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type QueryKey = readonly unknown[];
 const EMPTY_API_LIST: never[] = [];
@@ -11,17 +11,17 @@ const EMPTY_API_LIST: never[] = [];
  * as `Promise<{ data: TData; error: unknown }>` here would force callers to
  * cast (`as unknown as Promise<…>`) because eden's response type carries
  * extra brands. We instead accept any promise-returning thunk and trust
- * `unwrapEden` (which reads `.data` / `.error` at runtime) to handle it.
+ * `unwrap` (which reads `.data` / `.error` at runtime) to handle it.
  */
-type EdenThunk = () => Promise<{ data: unknown; error: unknown }>;
+type ApiThunk = () => Promise<{ data: unknown; error: unknown }>;
 
 export interface UseApiQueryOptions<TData> extends Omit<UseQueryOptions<TData, Error, TData, QueryKey>, "queryFn" | "queryKey"> {
     /**
-     * Eden treaty call. Pass the bare `api.api.X.get()` thunk; the response
-     * is auto-unwrapped via `unwrapEden` so callers never touch the
+     * API client call. Pass the bare `api.api.X.get()` thunk; the response
+     * is auto-unwrapped via `unwrap` so callers never touch the
      * `{ data, error }` envelope.
      */
-    queryFn: EdenThunk;
+    queryFn: ApiThunk;
     /**
      * Fallback returned only when the HTTP status is explicitly listed in
      * `fallbackStatuses`. Transport, 5xx, and response-contract failures are
@@ -34,7 +34,7 @@ export interface UseApiQueryOptions<TData> extends Omit<UseQueryOptions<TData, E
 
 /**
  * Thin wrapper over `useQuery`. Mirrors `useApiMutation` for the read path —
- * consolidates the `unwrapEden(await api.api.X.get())` plus
+ * consolidates the `unwrap(await api.api.X.get())` plus
  * `try { … } catch { return [] }` pattern that recurs ~130 times across the
  * web app, almost always with a stale time of 60_000 ms.
  *
@@ -57,7 +57,7 @@ export function useApiQuery<TData>(options: UseApiQueryOptions<TData> & { queryK
         staleTime: staleTime ?? 60_000,
         queryFn: async () => {
             try {
-                return unwrapEden(await queryFn()) as TData;
+                return unwrap(await queryFn()) as TData;
             } catch (err) {
                 if (fallback !== undefined && err instanceof ApiError && fallbackStatuses.includes(err.status)) return fallback;
                 throw err;

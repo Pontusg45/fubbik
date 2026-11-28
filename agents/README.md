@@ -6,7 +6,11 @@ Agent material for this repo: skills, slash commands and MCP config.
 | --- | --- | --- |
 | `agents/` | Skills, commands and MCP config that you write | Yes |
 | `.agents/skills/` | Installed third-party skills, managed by `npx skills` and `skills-lock.json` | No |
-| `.claude/` | Symlinks only, pointing into `agents/` and `.agents/skills/` | No |
+| `.claude/` | Symlinks only, pointing into `agents/` (by `fk agents link`) and `.agents/skills/` (by `npx skills`) | No |
+| `.kiro/skills/` | Symlinks into `.agents/skills/` for Kiro, managed by `npx skills` | No |
+
+To add or remove a third-party skill, use `npx skills add <source>` / `npx skills remove <name>`; it updates `.agents/skills/`, the
+`.claude/` and `.kiro/` links and `skills-lock.json` together.
 
 ## Generic vs project material
 

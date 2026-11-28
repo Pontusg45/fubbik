@@ -10,10 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/ui/page";
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/templates")({
     component: TemplatesPage,
@@ -58,7 +58,7 @@ function TemplatesPage() {
 
     const createMutation = useMutation({
         mutationFn: async (body: { name: string; description?: string; type: string; content: string }) => {
-            return unwrapEden(await api.api.templates.post(body));
+            return unwrap(await api.api.templates.post(body));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["templates"] });
@@ -78,7 +78,7 @@ function TemplatesPage() {
             id: string;
             body: { name?: string; description?: string; type?: string; content?: string };
         }) => {
-            return unwrapEden(await api.api.templates({ id }).patch(body));
+            return unwrap(await api.api.templates({ id }).patch(body));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["templates"] });
@@ -92,7 +92,7 @@ function TemplatesPage() {
 
     const deleteMutation = useMutation({
         mutationFn: async (id: string) => {
-            return unwrapEden(await api.api.templates({ id }).delete());
+            return unwrap(await api.api.templates({ id }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["templates"] });

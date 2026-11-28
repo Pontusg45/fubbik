@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface BulkActionsProps {
     selectedIds: string[];
@@ -27,7 +27,7 @@ export function BulkActions({ selectedIds, onClearSelection, useCases }: BulkAct
             useCaseId?: string | null;
         }) => {
             pendingCountRef.current = body.ids.length;
-            return unwrapEden(await api.api.requirements.bulk.patch(body));
+            return unwrap(await api.api.requirements.bulk.patch(body));
         },
         onSuccess: (_data, variables) => {
             queryClient.invalidateQueries({ queryKey: ["requirements"] });

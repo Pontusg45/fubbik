@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type AnalyzeKind = "chunk" | "file" | "risk" | "assumption" | "question";
 
@@ -121,7 +121,7 @@ function AnalyzeKindBlock({
             } else if (kind === "chunk") {
                 body.chunkId = draftText;
             }
-            return unwrapEden(await api.api.plans({ id: planId }).analyze.post(body));
+            return unwrap(await api.api.plans({ id: planId }).analyze.post(body));
         },
         onSuccess: () => {
             setAdding(false);
@@ -132,7 +132,7 @@ function AnalyzeKindBlock({
     });
 
     const deleteMutation = useMutation({
-        mutationFn: async (itemId: string) => unwrapEden(await api.api.plans({ id: planId }).analyze({ itemId }).delete()),
+        mutationFn: async (itemId: string) => unwrap(await api.api.plans({ id: planId }).analyze({ itemId }).delete()),
         onSuccess: () => onUpdate()
     });
 

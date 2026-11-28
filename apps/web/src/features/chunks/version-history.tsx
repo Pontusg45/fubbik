@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardPanel, CardTitle } from "@/components/ui/card";
 import { DiffViewer } from "@/features/chunks/diff-viewer";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface VersionEntry {
     id: string;
@@ -26,7 +26,7 @@ export function VersionHistory({ chunkId }: { chunkId: string }) {
     const historyQuery = useQuery({
         queryKey: ["chunk-history", chunkId],
         queryFn: async () => {
-            return unwrapEden(await api.api.chunks({ id: chunkId }).history.get()) as VersionEntry[];
+            return unwrap(await api.api.chunks({ id: chunkId }).history.get()) as VersionEntry[];
         },
         enabled: open
     });

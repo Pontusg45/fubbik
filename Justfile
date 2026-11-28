@@ -154,42 +154,98 @@ format-check:
 ci: rust-test-db-start
     pnpm run ci
 
-# Start the development database.
+# Start the development database (compose `db` service).
 [group('Database')]
 db-start:
-    pnpm run db:start
+    docker compose up db -d
+
+# Run the development database in the foreground.
+[group('Database')]
+db-watch:
+    docker compose up db
 
 # Stop the development database.
 [group('Database')]
 db-stop:
-    pnpm run db:stop
+    docker compose stop db
 
-# Stop and remove the development database containers.
+# Stop and remove the development database container.
 [group('Database')]
 db-down:
-    pnpm run db:down
+    docker compose down db
 
-# Open Drizzle Studio.
+# Open Drizzle Studio on the read-only reference schema.
 [group('Database')]
 db-studio:
-    pnpm run db:studio
+    pnpm --filter @fubbik/db db:studio
 
 # Seed the database.
 [group('Database')]
 seed:
     pnpm run seed
 
-# Start the self-hosted Docker stack.
+selfhost := "docker compose -f docker-compose.selfhost.yml"
+
+# Start the self-hosted Docker stack (`seed=true` loads sample data on first run).
 [group('Docker')]
-docker-up:
-    pnpm run docker:up
+docker-up seed="false":
+    SEED_DATABASE={{seed}} {{selfhost}} up -d
 
 # Stop the self-hosted Docker stack.
 [group('Docker')]
 docker-down:
-    pnpm run docker:down
+    {{selfhost}} down
 
-# Follow logs from the self-hosted Docker stack.
+# Stop the self-hosted stack and delete its volumes.
 [group('Docker')]
-docker-logs:
-    pnpm run docker:logs
+docker-clean:
+    {{selfhost}} down -v
+
+# Follow logs from the self-hosted Docker stack (optionally one service).
+[group('Docker')]
+docker-logs service="":
+    {{selfhost}} logs -f {{service}}
+
+# Build the server image.
+[group('Docker')]
+docker-build:
+    docker build -t pontusg45/fubbik-server:latest -f docker/build/server.Dockerfile .
+
+# Push the server image (public registry: confirm before running).
+[group('Docker')]
+docker-push:
+    docker push pontusg45/fubbik-server:latest
+
+launch_plist := home_directory() / "Library/LaunchAgents/com.fubbik.server.plist"
+service_logs := home_directory() / ".fubbik/logs"
+
+# Start the launchd-managed server.
+[group('Service')]
+[macos]
+service-start:
+    launchctl load {{launch_plist}} && launchctl start com.fubbik.server && echo 'Fubbik started'
+
+# Stop the launchd-managed server.
+[group('Service')]
+[macos]
+service-stop:
+    launchctl stop com.fubbik.server && launchctl unload {{launch_plist}} && echo 'Fubbik stopped'
+
+# Restart the launchd-managed server.
+[group('Service')]
+[macos]
+service-restart:
+    -just service-stop
+    just service-start
+
+# Show launchd server status and recent logs.
+[group('Service')]
+[macos]
+service-status:
+    launchctl list com.fubbik.server 2>/dev/null && echo '--- Logs (last 10 lines) ---' && tail -10 {{service_logs}}/server.log || echo 'Not running'
+
+# Follow the launchd server log (`err=true` for stderr).
+[group('Service')]
+[macos]
+service-logs err="false":
+    tail -f {{service_logs}}/{{ if err == "true" { "server.err" } else { "server.log" } }}

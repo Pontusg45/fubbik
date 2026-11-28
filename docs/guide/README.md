@@ -11,6 +11,11 @@ Complete documentation for using the fubbik knowledge framework.
 
 ## Sections
 
+### [Development](./development/)
+
+- [Forking](./development/forking.md) — checklist for making a fork your own
+- [Extending](./development/extending.md) — stable extension points
+
 ### [Getting Started](./getting-started/)
 
 - Installation, configuration, and quick start

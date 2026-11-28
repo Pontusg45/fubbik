@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { ProposalDiff } from "./proposal-diff";
 
@@ -39,17 +39,17 @@ export function ProposalCard({ proposal, showChunkInfo = true, onUpdate }: Propo
         queryKey: ["chunk-for-diff", proposal.chunkId],
         // Only bare fields (title/content/type/rationale) are needed for the diff,
         // which Rust's GET /chunks/{id} already serves.
-        queryFn: async () => unwrapEden(await api.api.chunks({ id: proposal.chunkId }).get()),
+        queryFn: async () => unwrap(await api.api.chunks({ id: proposal.chunkId }).get()),
         enabled: expanded
     });
 
     const approveMutation = useMutation({
-        mutationFn: async () => unwrapEden(await api.api.proposals({ proposalId: proposal.id }).approve.post({})),
+        mutationFn: async () => unwrap(await api.api.proposals({ proposalId: proposal.id }).approve.post({})),
         onSuccess: () => onUpdate()
     });
 
     const rejectMutation = useMutation({
-        mutationFn: async () => unwrapEden(await api.api.proposals({ proposalId: proposal.id }).reject.post({})),
+        mutationFn: async () => unwrap(await api.api.proposals({ proposalId: proposal.id }).reject.post({})),
         onSuccess: () => onUpdate()
     });
 

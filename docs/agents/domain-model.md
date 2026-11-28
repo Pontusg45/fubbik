@@ -2,6 +2,8 @@
 
 Reference for CLAUDE.md. Read when touching chunks, spaces, connections, plans, requirements, matrices, features/overlays, staleness, or health scores (schema, tables, behavior).
 
+The short glossary of domain terms is [`CONTEXT.md`](../../CONTEXT.md); this file is the detailed reference.
+
 ## Core Concepts
 
 ### Chunks

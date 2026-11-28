@@ -27,4 +27,3 @@ function ConceptNodeComponent({ data }: NodeProps) {
 }
 
 export const ConceptNode = memo(ConceptNodeComponent);
-export default ConceptNode;

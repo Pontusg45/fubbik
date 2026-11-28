@@ -35,4 +35,3 @@ function BehaviorNodeComponent({ data }: NodeProps) {
 }
 
 export const BehaviorNode = memo(BehaviorNodeComponent);
-export default BehaviorNode;

@@ -10,13 +10,13 @@ import { Card, CardPanel } from "@/components/ui/card";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogPanel } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { getUser } from "@/features/auth/get-user";
 import { isValidGlob, validateChunkContent, type ApplyToRow, type FileRefRow } from "@/features/chunks/chunk-form-model";
 import { DraftIndicator } from "@/features/chunks/draft-indicator";
 import { loadDraft, useAutosave } from "@/features/chunks/use-autosave";
 import { MarkdownEditor } from "@/features/editor/markdown-editor";
 import { useActiveFeatures } from "@/features/feature-flags/use-active-features";
 import { useFeatureEnabled } from "@/features/nav/use-capabilities";
-import { getUser } from "@/functions/get-user";
 // Rust serves the enriched detail shape and accepts the extended PATCH body,
 // including tags and alternatives. The related writes take the same bare
 // `{pattern, note}` / `{path, anchor, relation}` arrays Node does. Those two
@@ -24,7 +24,7 @@ import { getUser } from "@/functions/get-user";
 // and be swallowed by the `catch { // non-critical }` below, so patterns and
 // file refs were never actually saved.
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/chunks/$chunkId_/edit")({
     component: EditChunk,
@@ -116,7 +116,7 @@ function EditChunk() {
 
     const { data: featuresData } = useQuery({
         queryKey: ["features"],
-        queryFn: async () => unwrapEden(await api.api.features.get({ query: {} })),
+        queryFn: async () => unwrap(await api.api.features.get({ query: {} })),
         staleTime: 60_000,
         enabled: overlaysEnabled !== false
     });
@@ -124,7 +124,7 @@ function EditChunk() {
     const { data, isLoading, error } = useQuery({
         queryKey: ["chunk", chunkId],
         queryFn: async () => {
-            return unwrapEden(await api.api.chunks({ id: chunkId }).get());
+            return unwrap(await api.api.chunks({ id: chunkId }).get());
         }
     });
 
@@ -218,7 +218,7 @@ function EditChunk() {
                 .split(",")
                 .map(s => s.trim())
                 .filter(Boolean);
-            await unwrapEden(
+            await unwrap(
                 await api.api.chunks({ id: chunkId }).patch({
                     title,
                     content,
@@ -285,7 +285,7 @@ function EditChunk() {
             if (Object.keys(delta).length === 0) {
                 throw new Error("No changes to save as feature overlay");
             }
-            await unwrapEden(await api.api.chunks({ id: chunkId }).deltas({ featureId }).put({ delta }));
+            await unwrap(await api.api.chunks({ id: chunkId }).deltas({ featureId }).put({ delta }));
         },
         onSuccess: () => {
             clearDraft();

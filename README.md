@@ -69,9 +69,9 @@ The tools form a loop. Each pass leaves the knowledge base a little better for t
 ### 🔍 Review harness
 
 A linting and review layer that checks AI-written changes against your project's rules before they land. It catches the mistakes an AI
-tends to make over and over and turns your conventions into checks it can't skip. It lives in `crates/review-harness`: implement the
+tends to make over and over and turns your conventions into checks it can't skip. It lives in `tools/review-harness`: implement the
 `Check` trait, register it in `src/checks/mod.rs`, or just write regex rules in `review-rules.toml`, and run
-`cargo run -p review-harness -- run`. See the [review harness README](crates/review-harness/README.md). This repo's own rules include:
+`cargo run -p review-harness -- run`. See the [review harness README](tools/review-harness/README.md). This repo's own rules include:
 
 - No Radix `asChild`. Use the base-ui `render` prop.
 - No `arktype` outside the web sign-in/sign-up forms and `packages/env`.
@@ -85,7 +85,7 @@ cargo install --git https://github.com/Pontusg45/fubbik kit             # instal
 cargo install --git https://github.com/Pontusg45/fubbik review-harness
 ```
 
-See the [`fk` README](crates/kit/README.md) and the [review harness README](crates/review-harness/README.md).
+See the [`fk` README](tools/kit/README.md) and the [review harness README](tools/review-harness/README.md).
 
 ### 🧪 GUI test framework
 
@@ -99,7 +99,7 @@ which keeps throwaway experiments out of your codebase.
 
 ### ⚡ `fk` terminal CLI
 
-A small Rust binary (`crates/kit`) for the git and dev chores an AI agent runs most. Every command takes a global `--json` flag.
+A small Rust binary (`tools/kit`) for the git and dev chores an AI agent runs most. Every command takes a global `--json` flag.
 
 - `fk sync [--dry-run]`: fast-forward only. It refuses when the branch has diverged from its upstream.
 - `fk push [--yes]`: lists the commits, then asks before pushing. With no terminal it refuses unless `--yes` is passed.
@@ -167,7 +167,7 @@ A behavior matrix: which actors can use which capabilities
 
 ## Quickstart
 
-Requires PostgreSQL 18 with pgvector, plus Rust, pnpm and bun. Ollama is optional and powers AI enrichment and semantic search.
+Requires PostgreSQL 18 with pgvector, plus Rust and pnpm. Ollama is optional and powers AI enrichment and semantic search.
 
 ```bash
 pnpm install
@@ -194,7 +194,7 @@ Fubbik is shaped around one developer's way of working with AI. **If it interest
 and adapt it to your own workflow.** Keep the tools that help, remove the ones that don't, and change the conventions to fit your team and
 stack.
 
-Follow the [forking checklist](docs/forking.md) step by step. For what is safe to build on, see [extending fubbik](docs/extending.md).
+Follow the [forking checklist](docs/guide/development/forking.md) step by step. For what is safe to build on, see [extending fubbik](docs/guide/development/extending.md).
 
 Good places to start in a fork:
 
@@ -204,7 +204,7 @@ Good places to start in a fork:
 | Starter knowledge      | the seed data (`pnpm seed`, `crates/fubbik`)             |
 | Chunk templates        | the built-in templates, or your own via `/templates`     |
 | GUI test screens       | `apps/web/e2e/support/screens/`                          |
-| Review rules           | `review-rules.toml` (compiled checks in `crates/review-harness/src/checks/`) |
+| Review rules           | `review-rules.toml` (compiled checks in `tools/review-harness/src/checks/`) |
 
 **What it costs to run:** a Postgres 18 database with pgvector, and optionally Ollama. The Rust backend in `crates/` is the only one;
 the retired TypeScript backend was removed (it is in git history).
@@ -327,7 +327,7 @@ docker compose -f docker-compose.selfhost.yml exec -T db dropdb -U fubbik fubbik
 Run the restore check periodically; a backup that has never been restored is
 not yet a verified backup.
 
-See [self-hosted operations](docs/operations/self-hosted.md) for upgrades,
+See [self-hosted operations](docs/guide/operations/self-hosted.md) for upgrades,
 rollback, log collection, seeding, and release archives.
 
 ## Project Structure

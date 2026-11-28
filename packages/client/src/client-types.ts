@@ -2,7 +2,7 @@ import type { paths } from "./api-types";
 
 type Method = "get" | "post" | "patch" | "put" | "delete";
 
-export interface EdenLikeResponse<T> {
+export interface ApiResponse<T> {
     data: T | null;
     error: { status: number; value: unknown } | null;
 }
@@ -25,8 +25,8 @@ type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;
 
 type MethodFn<Op> = [RequestBodyOf<Op>] extends [undefined]
-    ? (body?: { query?: Query }, options?: { query?: Query }) => Promise<EdenLikeResponse<SuccessBody<Op>>>
-    : (body: RequestBodyOf<Op>, options?: { query?: Query }) => Promise<EdenLikeResponse<SuccessBody<Op>>>;
+    ? (body?: { query?: Query }, options?: { query?: Query }) => Promise<ApiResponse<SuccessBody<Op>>>
+    : (body: RequestBodyOf<Op>, options?: { query?: Query }) => Promise<ApiResponse<SuccessBody<Op>>>;
 
 type ChildRoutes<Prefix extends string> = Extract<keyof paths, `${Prefix}/${string}`>;
 type NextSegment<Prefix extends string, Route extends string> = Route extends `${Prefix}/${infer Rest}`

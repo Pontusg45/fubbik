@@ -7,9 +7,9 @@ import { MarkdownRenderer } from "@/components/markdown-renderer";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardPanel } from "@/components/ui/card";
 import { PageContainer, PageHeader, PageLoading } from "@/components/ui/page";
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/compare")({
     component: ComparePage,
@@ -160,7 +160,7 @@ function ComparePage() {
     const chunksQuery = useQuery({
         queryKey: ["chunks-list-compare"],
         queryFn: async () => {
-            const res = unwrapEden(await api.api.chunks.get({ query: { limit: "100" } }));
+            const res = unwrap(await api.api.chunks.get({ query: { limit: "100" } }));
             return (res.chunks ?? []) as ChunkSummary[];
         }
     });
@@ -168,7 +168,7 @@ function ComparePage() {
     const leftQuery = useQuery({
         queryKey: ["chunk", leftId],
         queryFn: async () => {
-            const res = unwrapEden(await api.api.chunks({ id: leftId! }).get()) as any;
+            const res = unwrap(await api.api.chunks({ id: leftId! }).get()) as any;
             return (res.chunk ?? res) as ChunkSummary;
         },
         enabled: !!leftId
@@ -177,7 +177,7 @@ function ComparePage() {
     const rightQuery = useQuery({
         queryKey: ["chunk", rightId],
         queryFn: async () => {
-            const res = unwrapEden(await api.api.chunks({ id: rightId! }).get()) as any;
+            const res = unwrap(await api.api.chunks({ id: rightId! }).get()) as any;
             return (res.chunk ?? res) as ChunkSummary;
         },
         enabled: !!rightId

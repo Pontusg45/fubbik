@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface DependencySectionProps {
     requirementId: string;
@@ -28,14 +28,14 @@ export function DependencySection({ requirementId }: DependencySectionProps) {
     const { data } = useQuery({
         queryKey: ["dependencies", requirementId],
         queryFn: async () => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).dependencies.get());
+            return unwrap(await api.api.requirements({ id: requirementId }).dependencies.get());
         }
     });
 
     const searchQuery = useQuery({
         queryKey: ["requirements-search", search],
         queryFn: async () => {
-            const result = unwrapEden(await api.api.requirements.get({ query: { search } }));
+            const result = unwrap(await api.api.requirements.get({ query: { search } }));
             return result.requirements;
         },
         enabled: showAdd && search.length > 0
@@ -43,7 +43,7 @@ export function DependencySection({ requirementId }: DependencySectionProps) {
 
     const addMutation = useMutation({
         mutationFn: async (dependsOnId: string) => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).dependencies.post({ dependsOnId }));
+            return unwrap(await api.api.requirements({ id: requirementId }).dependencies.post({ dependsOnId }));
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["dependencies", requirementId] });
@@ -55,7 +55,7 @@ export function DependencySection({ requirementId }: DependencySectionProps) {
 
     const removeMutation = useMutation({
         mutationFn: async (dependsOnId: string) => {
-            return unwrapEden(await api.api.requirements({ id: requirementId }).dependencies({ dependsOnId }).delete());
+            return unwrap(await api.api.requirements({ id: requirementId }).dependencies({ dependsOnId }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["dependencies", requirementId] });

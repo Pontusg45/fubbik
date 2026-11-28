@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 interface ChunkLinkerProps {
     selectedChunkIds: string[];
@@ -21,7 +21,7 @@ export function ChunkLinker({ selectedChunkIds, onSelectedChunkIdsChange, codeba
             try {
                 const query: { spaceId?: string; limit?: string } = { limit: "100" };
                 if (spaceId) query.spaceId = spaceId;
-                const result = unwrapEden(await api.api.chunks.get({ query })) as {
+                const result = unwrap(await api.api.chunks.get({ query })) as {
                     chunks?: Array<{ id: string; title: string }>;
                 } | null;
                 return result?.chunks ?? [];

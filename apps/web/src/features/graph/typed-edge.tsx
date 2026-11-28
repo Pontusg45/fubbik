@@ -117,4 +117,3 @@ function TypedEdgeComponent({ id, source, target, data, style }: EdgeProps) {
 }
 
 export const TypedEdge = memo(TypedEdgeComponent);
-export default TypedEdge;

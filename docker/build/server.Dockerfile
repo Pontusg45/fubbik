@@ -38,6 +38,7 @@ ENV CARGO_BUILD_JOBS=1
 COPY Cargo.toml Cargo.lock ./
 COPY .sqlx/ ./.sqlx/
 COPY crates/ ./crates/
+COPY tools/ ./tools/
 
 RUN --mount=type=cache,id=fubbik-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fubbik-cargo-git,target=/usr/local/cargo/git \

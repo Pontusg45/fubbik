@@ -7,11 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardPanel } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageContainer, PageEmpty, PageHeader, PageLoading } from "@/components/ui/page";
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 import { useApiMutation } from "@/hooks/use-api-mutation";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/spaces")({
     component: SpacesRoute,
@@ -66,7 +66,7 @@ function SpacesPage() {
         string
     >({
         mutationFn: async id => {
-            const result = unwrapEden(await api.api.spaces({ id }).reset.post());
+            const result = unwrap(await api.api.spaces({ id }).reset.post());
             return result as any;
         },
         invalidate: ["spaces", "chunks", "graph", "stats"],

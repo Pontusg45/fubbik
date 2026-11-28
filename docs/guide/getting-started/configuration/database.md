@@ -23,13 +23,12 @@ docker compose up -d db
 
 ## Schema Management
 
-Schema is defined in TypeScript at `packages/db/src/schema/`. Push schema changes with:
+The schema is owned by forward-only sqlx migrations in `crates/fubbik-db/migrations/`. The server and `fubbik seed` apply pending
+migrations when they connect; there is no separate push step. To change the schema, add a new migration file (never edit an applied
+one).
 
-```bash
-pnpm db:push
-```
-
-Open the database UI for inspection:
+`packages/db/src/schema/` holds a read-only Drizzle reference schema, checked against the migrations by `pnpm --filter @fubbik/db test`.
+Open it in Drizzle Studio for inspection:
 
 ```bash
 pnpm db:studio

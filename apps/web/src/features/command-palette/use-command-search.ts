@@ -9,7 +9,7 @@ import { useCapabilities, useFeatureEnabled } from "@/features/nav/use-capabilit
 import { useActiveSpace } from "@/features/spaces/use-active-space";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import {
     buildActionItems,
@@ -61,7 +61,7 @@ export function useCommandSearch({
 
     const quickNoteMutation = useMutation({
         mutationFn: async (title: string) => {
-            const result = unwrapEden(
+            const result = unwrap(
                 await api.api.chunks.post({
                     title,
                     content: "",
@@ -91,7 +91,7 @@ export function useCommandSearch({
         queryFn: async () => {
             if (!debouncedQuery.trim()) return null;
             try {
-                return unwrapEden(
+                return unwrap(
                     await api.api.chunks.get({
                         query: { search: debouncedQuery, limit: "5" }
                     })
@@ -109,7 +109,7 @@ export function useCommandSearch({
         queryFn: async () => {
             if (!debouncedFederatedQuery.trim()) return null;
             try {
-                return unwrapEden(
+                return unwrap(
                     await api.api.chunks.search.federated.get({
                         query: { search: debouncedFederatedQuery, limit: "8" }
                     })
@@ -126,7 +126,7 @@ export function useCommandSearch({
         queryKey: ["command-palette-tags"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.tags.get()) as Array<{
+                return unwrap(await api.api.tags.get()) as Array<{
                     id: string;
                     name: string;
                     tagTypeName: string | null;
@@ -150,7 +150,7 @@ export function useCommandSearch({
         queryFn: async () => {
             if (!debouncedQuery.trim()) return null;
             try {
-                return unwrapEden(
+                return unwrap(
                     await api.api.requirements.get({
                         query: { search: debouncedQuery, limit: "5" }
                     })
@@ -168,7 +168,7 @@ export function useCommandSearch({
         queryKey: ["command-palette-plans"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.plans.get({ query: {} })) as Array<{ id: string; title: string; status: string }>;
+                return unwrap(await api.api.plans.get({ query: {} })) as Array<{ id: string; title: string; status: string }>;
             } catch {
                 return [];
             }
@@ -182,7 +182,7 @@ export function useCommandSearch({
         queryKey: ["command-palette-spaces"],
         queryFn: async () => {
             try {
-                const data = unwrapEden(await api.api.spaces.get()) as Array<{
+                const data = unwrap(await api.api.spaces.get()) as Array<{
                     id: string;
                     name: string;
                     remoteUrl?: string | null;
@@ -202,7 +202,7 @@ export function useCommandSearch({
         queryKey: ["command-palette-all-chunks"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.chunks.get({ query: { limit: "500" } })) as {
+                return unwrap(await api.api.chunks.get({ query: { limit: "500" } })) as {
                     chunks: Array<{ id: string; title: string; type: string }>;
                 };
             } catch {
@@ -224,7 +224,7 @@ export function useCommandSearch({
                         try {
                             // Bare chunk fields (id/title) suffice here, so this stays on `api`;
                             // wrap to match `buildRecentChunkItems`'s `{ chunk }` shape.
-                            const data = unwrapEden(await api.api.chunks({ id }).get());
+                            const data = unwrap(await api.api.chunks({ id }).get());
                             return data ? { chunk: data as Record<string, unknown> } : null;
                         } catch {
                             return null;

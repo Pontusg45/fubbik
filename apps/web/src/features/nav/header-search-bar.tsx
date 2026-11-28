@@ -7,7 +7,7 @@ import { FILTER_COLORS } from "@/features/search/query-types";
 import type { QueryClause } from "@/features/search/query-types";
 import { useRecentQueries } from "@/hooks/use-recent-queries";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { HeaderSearchDropdown, type SuggestionKind } from "./header-search-dropdown";
 import { useHeaderSearchSuggestions } from "./use-header-search-suggestions";
@@ -46,7 +46,7 @@ export function HeaderSearchBar() {
         queryKey: ["saved-queries"],
         queryFn: async () => {
             try {
-                const result = unwrapEden(await api.api.search.saved.get());
+                const result = unwrap(await api.api.search.saved.get());
                 return (result as any) ?? [];
             } catch {
                 return [];
@@ -61,7 +61,7 @@ export function HeaderSearchBar() {
 
     const parseMutation = useMutation({
         mutationFn: async (q: string) => {
-            const result = unwrapEden(await api.api.search.parse.get({ query: { q } as any }));
+            const result = unwrap(await api.api.search.parse.get({ query: { q } as any }));
             return ((result as any)?.clauses ?? []) as QueryClause[];
         }
     });

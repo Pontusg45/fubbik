@@ -1,3 +1,4 @@
+import type { components } from "@fubbik/client/types";
 import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -10,8 +11,7 @@ import { PageContainer, PageHeader } from "@/components/ui/page";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiListQuery } from "@/hooks/use-api-query";
 import { api } from "@/utils/api";
-import type { components } from "@/utils/api-types";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 type RequirementRow = components["schemas"]["Requirement"];
 
@@ -69,7 +69,7 @@ function NewPlanPage() {
                 .filter(Boolean)
                 .map(t => ({ title: t }));
             if (tasks.length > 0) body.tasks = tasks;
-            const created = unwrapEden(await api.api.plans.post(body)) as { id: string };
+            const created = unwrap(await api.api.plans.post(body)) as { id: string };
             return created;
         },
         onSuccess: plan => {

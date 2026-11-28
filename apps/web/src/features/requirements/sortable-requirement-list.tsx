@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { RequirementCard } from "./requirement-card";
 
@@ -73,7 +73,7 @@ export function SortableRequirementList({
 
     const reorderMutation = useMutation({
         mutationFn: async (requirementIds: string[]) => {
-            return unwrapEden(
+            return unwrap(
                 await api.api.requirements.reorder.patch({
                     requirementIds
                 })

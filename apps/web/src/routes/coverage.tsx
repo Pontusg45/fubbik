@@ -6,11 +6,11 @@ import { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardPanel, CardTitle } from "@/components/ui/card";
+import { getUser } from "@/features/auth/get-user";
 import { TraceabilityContent } from "@/features/coverage/traceability-content";
 import { useActiveSpace } from "@/features/spaces/use-active-space";
-import { getUser } from "@/functions/get-user";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/coverage")({
     component: CoveragePage,
@@ -101,7 +101,7 @@ function ChunkCoverageTab({
             const query: { codebaseId?: string; detail?: string } = {};
             if (spaceId) query.codebaseId = spaceId;
             if (showMatrix) query.detail = "true";
-            return unwrapEden(await api.api.requirements.coverage.get({ query }));
+            return unwrap(await api.api.requirements.coverage.get({ query }));
         }
     });
 

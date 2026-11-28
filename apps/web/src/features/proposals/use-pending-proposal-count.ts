@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export function usePendingProposalCount(): number {
     const { data } = useQuery({
         queryKey: ["proposals-count"],
-        queryFn: async () => unwrapEden(await api.api.proposals.count.get()),
+        queryFn: async () => unwrap(await api.api.proposals.count.get()),
         refetchInterval: 60_000,
         staleTime: 30_000
     });

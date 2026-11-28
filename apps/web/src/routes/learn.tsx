@@ -4,7 +4,7 @@ import { BookOpen } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/learn")({
     component: LearningPathsRoute
@@ -18,7 +18,7 @@ function LearningPathsRoute() {
 function LearnPage() {
     const { data, isLoading, isError } = useQuery({
         queryKey: ["learning-paths"],
-        queryFn: async () => unwrapEden(await api.api["learning-paths"].get())
+        queryFn: async () => unwrap(await api.api["learning-paths"].get())
     });
 
     const paths = ((data as any) ?? []) as Array<{

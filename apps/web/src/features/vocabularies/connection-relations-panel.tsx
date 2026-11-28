@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { useConnectionRelations, type ConnectionRelationMeta } from "@/features/vocabularies/use-vocabularies";
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 import { extractMessage } from "./mutation-error";
 
@@ -23,7 +23,7 @@ export function ConnectionRelationsPanel() {
     const [adding, setAdding] = useState(false);
 
     const createMutation = useMutation({
-        mutationFn: async (body: RelationCreateBody) => unwrapEden(await api.api["connection-relations"].post(body)),
+        mutationFn: async (body: RelationCreateBody) => unwrap(await api.api["connection-relations"].post(body)),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["connection-relations"] });
             toast.success("Relation added");
@@ -34,7 +34,7 @@ export function ConnectionRelationsPanel() {
 
     const updateMutation = useMutation({
         mutationFn: async ({ id, body }: { id: string; body: Partial<RelationCreateBody> }) =>
-            unwrapEden(await api.api["connection-relations"]({ id }).patch(body)),
+            unwrap(await api.api["connection-relations"]({ id }).patch(body)),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["connection-relations"] });
             toast.success("Relation updated");
@@ -43,7 +43,7 @@ export function ConnectionRelationsPanel() {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: async (id: string) => unwrapEden(await api.api["connection-relations"]({ id }).delete()),
+        mutationFn: async (id: string) => unwrap(await api.api["connection-relations"]({ id }).delete()),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["connection-relations"] });
             toast.success("Relation deleted");

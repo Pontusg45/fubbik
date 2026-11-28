@@ -256,7 +256,7 @@ start = "…"                        # optional, overrides the compose default; 
   past 30 GB, Today's "Next up" says so, with "Show disk".
 - **Startup:** repos poll in parallel, and the session index keeps how far it has read each Claude transcript in
   `session-index.json` in the data folder, so a restart reads only what was appended.
-- **Raycast:** `integrations/raycast` has Today, Agents, Repos and Capture Note commands over the MCP server (see its
+- **Raycast:** `apps/raycast` has Today, Agents, Repos and Capture Note commands over the MCP server (see its
   README).
 
 - **Status** every 3 s. Processes are Running if this app started them, External if someone else holds the port (with that PID and

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Suspense, lazy } from "react";
 
 import { RouteErrorBoundary } from "@/components/route-error-boundary";
-import { getUser } from "@/functions/get-user";
+import { getUser } from "@/features/auth/get-user";
 
 const GraphView = lazy(() => import("@/features/graph/graph-view"));
 

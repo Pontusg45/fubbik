@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export interface CollectionFilter {
     type?: string | null;
@@ -22,7 +22,7 @@ export function useCollections() {
         queryKey: ["collections"],
         queryFn: async () => {
             try {
-                return unwrapEden(await api.api.collections.get());
+                return unwrap(await api.api.collections.get());
             } catch {
                 return [];
             }
@@ -39,7 +39,7 @@ export function useCollections() {
             // `undefined` keys (which happened to produce an equivalent
             // payload, but wasn't type-checked before).
             const { filter, ...rest } = body;
-            return unwrapEden(
+            return unwrap(
                 await api.api.collections.post({
                     ...rest,
                     filter: {
@@ -63,7 +63,7 @@ export function useCollections() {
 
     const deleteMutation = useMutation({
         mutationFn: async (id: string) => {
-            return unwrapEden(await api.api.collections({ id }).delete());
+            return unwrap(await api.api.collections({ id }).delete());
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["collections"] });

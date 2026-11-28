@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 
 import { api } from "@/utils/api";
-import { unwrapEden } from "@/utils/eden";
+import { unwrap } from "@/utils/unwrap";
 
 export const Route = createFileRoute("/browse/clusters")({
     component: ClustersPage
@@ -12,7 +12,7 @@ export const Route = createFileRoute("/browse/clusters")({
 function ClustersPage() {
     const { data, isLoading, isError } = useQuery({
         queryKey: ["chunk-clusters"],
-        queryFn: async () => unwrapEden(await api.api.chunks.clusters.get())
+        queryFn: async () => unwrap(await api.api.chunks.clusters.get())
     });
 
     const clusters: components["schemas"]["ChunkCluster"][] = data ?? [];
