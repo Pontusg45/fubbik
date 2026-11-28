@@ -82,7 +82,8 @@ start() {
       -e POSTGRES_PASSWORD="${DATABASE_PASSWORD}" \
       -e POSTGRES_INITDB_ARGS="--locale-provider=icu --icu-locale=en-US" \
       -p "127.0.0.1:${HOST_PORT}:5432" \
-      "${image_name}" >/dev/null
+      "${image_name}" \
+      -c max_locks_per_transaction=512 >/dev/null
   fi
   verify "${profile}"
   echo "${DATABASE_URL}"
